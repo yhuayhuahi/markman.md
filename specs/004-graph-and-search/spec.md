@@ -1,0 +1,109 @@
+# Feature Specification: Grafo de Enlaces e Índice de Búsqueda en Memoria (004-graph-and-search)
+
+**Feature Branch**: `004-graph-and-search`
+
+**Created**: 2026-12-08
+
+**Status**: Draft
+
+**Input**: User description: "Nombre de la feature: 004-graph-and-search. Carpetas exclusivas: `crates/vault_core/src/graph/` y `crates/vault_core/src/search/`. Objetivo: Implementar los dos índices en memoria RAM (Grafo de enlaces y Motor de búsqueda) con hidratación inicial rápida, actualizaciones incrementales sin reindexar toda la bóveda y bajo consumo de memoria."
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - Grafo Bidireccional con Backlinks Instantáneos y Sanación de Enlaces Rotos (Priority: P1)
+
+Como autor de una bóveda de notas conectadas, necesito conocer instantáneamente qué notas apuntan hacia la nota abierta (backlinks) y qué referencias salientes están rotas, con la seguridad de que al editar, crear, renombrar o eliminar notas el grafo se actualizará incrementalmente limpiando enlaces antiguos y sanando automáticamente enlaces rotos cuando se cree la nota faltante.
+
+**Why this priority**: Mantiene viva y confiable la red de conocimiento entre notas en todo momento; sin limpieza exacta de aristas previas ni sanación reactiva de enlaces rotos, el usuario vería backlinks fantasma o alertas obsoletas que obligarían a reabrir la bóveda.
+
+**Independent Test**: Puede verificarse de manera completamente aislada en memoria ejercitando `LinkGraph` mediante hidratación inicial de un conjunto de notas y secuencias de creación, edición, renombrado y eliminación, comprobando en cada transición los backlinks y enlaces rotos devueltos sin acceso a disco ni dependencia de `search/`.
+
+**Acceptance Scenarios**:
+
+1. **Given** un grafo hidratado donde `nota-a.md` y `nota-b.md` enlazan a `destino.md`, y `nota-a.md` también referencia a `faltante`, **When** se consultan las relaciones de `destino.md` y `nota-a.md`, **Then** `destino.md` reporta a `nota-a.md` y `nota-b.md` como backlinks, y `nota-a.md` reporta `faltante` como enlace roto.
+2. **Given** el estado anterior, **When** `nota-a.md` se edita eliminando su enlace hacia `destino.md`, **Then** la actualización incremental remueve únicamente esa relación y `destino.md` pasa a listar solo `nota-b.md` sin conservar backlinks fantasma.
+3. **Given** `nota-a.md` con un enlace roto hacia `faltante`, **When** se registra la creación (o renombrado entrante) de `faltante.md`, **Then** el grafo sana automáticamente la referencia sin reindexar la bóveda completa: `nota-a.md` deja de reportar `faltante` como enlace roto y `faltante.md` incluye inmediatamente a `nota-a.md` en sus backlinks.
+4. **Given** `destino.md` referenciado válidamente desde `nota-b.md`, **When** `destino.md` se elimina o cambia de nombre, **Then** `destino.md` desaparece como nodo activo y la referencia saliente en `nota-b.md` pasa automáticamente a reportarse como enlace roto.
+
+---
+
+### User Story 2 - Búsqueda Rápida Insensible a Mayúsculas y Tildes con Relevancia y Contexto (Priority: P2)
+
+Como usuario buscando información dentro de su bóveda, necesito encontrar notas al instante sin importar diferencias de mayúsculas, minúsculas o tildes, recibiendo resultados ordenados donde las coincidencias en el título tengan prioridad sobre las del contenido, acompañados de un fragmento legible alrededor del hallazgo, y reflejando de inmediato cualquier nota creada, editada, renombrada o eliminada.
+
+**Why this priority**: Permite recuperar conocimiento con mínima fricción cognitiva y ortográfica en español y otros idiomas acentuados, manteniendo el índice sincronizado nota por nota sin reconstrucciones completas costosas.
+
+**Independent Test**: Puede probarse de forma autónoma en memoria sobre `SearchIndex` indexando notas con títulos y párrafos con y sin tildes, ejecutando consultas variadas y mutaciones incrementales por nota, y validando el orden de `SearchHit`, la exactitud de los fragmentos de contexto y la ausencia de entradas obsoletas sin depender de `graph/` ni tocar el sistema de archivos.
+
+**Acceptance Scenarios**:
+
+1. **Given** un índice hidratado con una nota titulada `Diseño de Árboles` y otra nota titulada `Notas Generales` que menciona `arboles` en su cuerpo, **When** el usuario busca `arbol`, `ÁRBOL` o `árbol`, **Then** ambas notas aparecen en los resultados `SearchHit`, ubicando en primer lugar `Diseño de Árboles` por coincidencia en título, e incluyendo en cada resultado un fragmento de texto legible alrededor del término encontrado.
+2. **Given** un índice en memoria activo, **When** una nota individual se inserta, actualiza su texto, cambia de ruta o se elimina, **Then** el índice actualiza exclusivamente la entrada afectada y las búsquedas inmediatas posteriores reflejan el nuevo texto/ruta sin devolver jamás la ruta eliminada o el texto sustituido.
+
+---
+
+### User Story 3 - Escalabilidad y Bajo Consumo de RAM en Bóvedas de Miles de Notas (Priority: P3)
+
+Como usuario con una bóveda extensa de más de 1.000 notas abierta durante sesiones prolongadas, necesito que la carga inicial y las actualizaciones incrementales del grafo y del buscador respondan con fluidez instantánea y ocupen un volumen mínimo de memoria RAM, sin almacenar copias de HTML renderizado.
+
+**Why this priority**: Respalda directamente el principio constitucional de huella mínima de memoria y alto rendimiento, evitando que el crecimiento de la bóveda degrade la velocidad de escritura o agote recursos del equipo.
+
+**Independent Test**: Puede verificarse de manera independiente mediante pruebas automatizadas sobre bóvedas sintéticas en memoria de 1.000+ notas con miles de enlaces cruzados y centenares de actualizaciones incrementales, comprobando tiempos de respuesta, consistencia exacta frente a una reconstrucción desde cero y ausencia de HTML en las estructuras almacenadas.
+
+**Acceptance Scenarios**:
+
+1. **Given** una colección sintética en memoria de al menos 1.000 notas con enlaces cruzados y contenido textual realista, **When** se ejecuta la hidratación inicial del grafo y del índice de búsqueda y luego consultas de backlinks, enlaces rotos y búsqueda textual, **Then** tanto la hidratación como las consultas finalizan dentro de los umbrales de respuesta interactiva manteniendo únicamente estructuras de grafo y texto plano liviano.
+2. **Given** una bóveda sintética hidratada en memoria sobre la cual se aplica una secuencia extensa de creaciones, ediciones, renombrados y eliminaciones incrementales, **When** se compara el estado resultante contra un grafo e índice recién hidratados desde cero con el estado final de esas notas, **Then** ambos estados producen exactamente los mismos backlinks, enlaces rotos y resultados de búsqueda sin residuos en memoria.
+
+### Edge Cases
+
+- **Aislamiento estricto *Zero-Collision* entre `graph/` y `search/`**: Ambos módulos residen en el núcleo stateful en RAM pero tienen prohibido importarse mutuamente o importar `storage/`, `parser/`, `renderer/`, `service.rs` o paquetes de escritorio; solo dependen de `domain.rs`.
+- **Enlaces repetidos en una misma nota, auto-enlaces y ciclos**: Si `nota-a.md` incluye tres veces `[[nota-b]]`, `nota-b.md` reporta a `nota-a.md` una sola vez (sin duplicados) en su lista de backlinks; si `nota-a.md` se enlaza a sí misma o existe un ciclo `A -> B -> C -> A`, las consultas y actualizaciones terminan en tiempo constante/finito sin recursión infinita.
+- **Múltiples notas apuntando al mismo enlace roto**: Si tres notas distintas referencian `[[proyecto-x]]` antes de que exista y luego se crea `proyecto-x.md`, las tres referencias se sanan en la misma actualización incremental y `proyecto-x.md` refleja inmediatamente las tres notas como backlinks.
+- **Desempate determinista en resultados y listas**: Cuando dos notas obtienen idéntico puntaje de relevancia en `SearchIndex`, o cuando `LinkGraph` devuelve colecciones de backlinks y enlaces rotos, el orden de salida es determinista (ordenado por puntaje descendente y, ante empate o listas de enlaces, por ruta relativa en orden alfabético ascendente).
+- **Recorte seguro de fragmentos (*snippets*) en UTF-8 y notas cortas**: La generación del fragmento de contexto alrededor de una coincidencia respeta siempre fronteras válidas de caracteres Unicode (jamás corta a mitad de un carácter acentuado o emoji) y maneja correctamente notas cuyo cuerpo completo es más corto que la ventana del fragmento o coincidencias que ocurren solo en el título.
+- **Consultas vacías, caracteres especiales y términos múltiples**: Una consulta vacía o de solo espacios retorna cero resultados de inmediato; consultas con signos de puntuación o múltiples palabras evalúan los términos normalizados sin provocar errores ni cierres abruptos (`panic`).
+- **Reemplazo completo al cambiar de bóveda**: Al hidratar una nueva bóveda sobre instancias existentes de grafo e índice, el 100 % de los nodos, aristas y entradas léxicas de la bóveda anterior se limpian antes de poblar los nuevos datos.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: Todo el trabajo de esta feature DEBE residir exclusivamente dentro de `crates/vault_core/src/graph/` y `crates/vault_core/src/search/`, implementando respectivamente los contratos `LinkGraph` y `SearchIndex` declarados en `crates/vault_core/src/domain.rs`.
+- **FR-002**: Cumpliendo el principio *Zero-Collision*, `graph/` y `search/` TIENEN ESTRICTAMENTE PROHIBIDO importarse entre sí o importar `storage/`, `renderer/`, `parser/`, `service.rs` o dependencias de interfaz; ambos DEBEN operar únicamente en memoria RAM sin realizar operaciones de disco ni red.
+- **FR-003**: El módulo `graph/` DEBE mantener estructuras bidireccionales en memoria indexadas por ruta relativa normalizada que registren tanto los enlaces salientes (resueltos y rotos) como los enlaces entrantes (backlinks) de cada nota registrada en la bóveda.
+- **FR-004**: El módulo `graph/` DEBE soportar hidratación inicial masiva a partir del conjunto completo de notas y sus referencias extraídas al abrir una bóveda, limpiando cualquier estado previo en memoria.
+- **FR-005**: El módulo `graph/` DEBE soportar actualizaciones incrementales por nota individual ante eventos de creación, edición, renombrado y eliminación sin reconstruir el grafo completo de la bóveda, eliminando de inmediato todas las aristas salientes obsoletas de la versión anterior de una nota para impedir backlinks fantasma.
+- **FR-006**: El módulo `graph/` DEBE rastrear referencias salientes no resueltas (enlaces rotos) y ejecutar sanación automática incremental cuando una nota creada o renombrada satisfaga referencias pendientes, así como marcar automáticamente como enlaces rotos las referencias entrantes hacia una nota que sea eliminada o renombrada a otra ubicación.
+- **FR-007**: El módulo `graph/` DEBE exponer consultas inmediatas y deterministas (sin duplicados y ordenadas de forma estable) para obtener la lista de backlinks de una nota y la lista de enlaces rotos salientes de una nota.
+- **FR-008**: El módulo `search/` DEBE indexar en memoria RAM únicamente los metadatos de ruta, título y representación liviana de texto plano necesaria para búsqueda y extracción de fragmentos (*snippets*), quedando ESTRICTAMENTE PROHIBIDO almacenar HTML renderizado en el índice.
+- **FR-009**: El módulo `search/` DEBE normalizar tanto documentos indexados como consultas de usuario de forma insensible a mayúsculas/minúsculas y a tildes/diacríticos (por ejemplo, equiparando vocales acentuadas y diéresis con su letra base en búsquedas), preservando texto legible para construir el título y fragmento de contexto en los resultados.
+- **FR-010**: El módulo `search/` DEBE soportar hidratación inicial masiva al abrir una bóveda y operaciones incrementales por nota individual (insertar, actualizar contenido, eliminar y renombrar ruta) sin reindexar las demás notas de la bóveda.
+- **FR-011**: El módulo `search/` DEBE responder consultas devolviendo una colección ordenada de `SearchHit` (ruta relativa, título, fragmento de contexto alrededor del hallazgo y puntaje numérico), asignando mayor peso de relevancia a las coincidencias presentes en el título que a las coincidencias presentes únicamente en el cuerpo, con desempate determinista por ruta relativa.
+- **FR-012**: Ninguna operación de hidratación, actualización incremental, recorte de fragmentos Unicode o consulta en `graph/` o `search/` PUEDE producir un cierre abrupto (`panic`), incluso ante consultas vacías, notas sin enlaces, eliminaciones de rutas inexistentes o caracteres especiales.
+- **FR-013**: Ambos módulos DEBEN incluir pruebas unitarias exhaustivas de transiciones de estado (creación, edición con remoción de enlaces, renombrado, eliminación, sanación/ruptura de enlaces, relevancia título vs. cuerpo, normalización de tildes) y pruebas automatizadas de rendimiento y consistencia sobre bóvedas sintéticas en RAM de al menos 1.000 notas.
+
+### Key Entities *(include if feature involves data)*
+
+- **Nodo de Nota en Grafo**: Representa la identidad de una nota existente dentro de la bóveda abierta mediante su ruta relativa normalizada, asociada a su conjunto actual de destinos salientes válidos, referencias salientes rotas y conjunto de rutas origen que enlazan hacia ella (backlinks).
+- **Referencia Pendiente / Enlace Roto**: Representa una mención saliente desde una nota existente cuyo destino aún no corresponde a ninguna nota activa del grafo; permanece registrada para reportarse en la nota origen y para vincularse automáticamente en cuanto aparezca una nota coincidente.
+- **Entrada Liviana de Búsqueda**: Representación compacta en memoria de una nota individual que conserva su ruta relativa, título y texto plano depurado para evaluación léxica normalizada (sin mayúsculas ni tildes) y generación segura de fragmentos de contexto, libre de HTML.
+- **`SearchHit` (Resultado Clasificado de Búsqueda)**: Resultado entregado ante una consulta que combina ruta relativa, título visible, fragmento acotado de texto alrededor de la coincidencia y puntaje numérico que refleja prioridad de título y densidad/presencia de coincidencias.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: En una bóveda sintética de 1.000 notas con al menos 5.000 enlaces internos y contenido textual promedio de 500 palabras por nota, la hidratación inicial combinada del grafo y del índice de búsqueda en memoria se completa en menos de 250 milisegundos.
+- **SC-002**: En una bóveda hidratada de 1.000+ notas, las consultas de backlinks, enlaces rotos y búsqueda de texto devuelven resultados ordenados en menos de 15 milisegundos, y cada actualización incremental de una nota individual (crear, editar, renombrar o eliminar) finaliza en menos de 5 milisegundos sin reindexar el resto de la bóveda.
+- **SC-003**: Tras ejecutar secuencias de al menos 200 mutaciones incrementales mixtas (creación, edición, renombrado y eliminación), el 100 % de los backlinks, enlaces rotos y resultados de búsqueda coinciden exactamente con los obtenidos al reconstruir ambos índices desde cero, registrando 0 backlinks fantasma y 100 % de efectividad en sanación automática de enlaces rotos.
+- **SC-004**: El 100 % de las consultas de prueba con variaciones de mayúsculas/minúsculas y presencia/ausencia de tildes recuperan las notas equivalentes esperadas, ubicando siempre las coincidencias de título por encima de las coincidencias exclusivas de cuerpo en igualdad de términos buscados.
+- **SC-005**: La huella residente en memoria de ambos índices para una bóveda de 1.000 notas se mantiene por debajo de 25 MB de RAM y almacena 0 bytes de HTML renderizado.
+- **SC-006**: La verificación estructural y de pruebas confirma 0 referencias cruzadas entre los módulos de grafo y búsqueda, 0 accesos a sistema de archivos o red, y 0 cierres abruptos ante entradas borde o recortes de fragmentos Unicode multibyte.
+
+## Assumptions
+
+- La extracción previa de referencias `[[wikilinks]]` desde el texto Markdown y la conversión a texto plano indexable (o entrega del texto fuente Markdown depurado) son coordinadas por `VaultService` antes de invocar `LinkGraph` y `SearchIndex`, de modo que ni `graph/` ni `search/` necesitan importar `parser/` o `renderer/`.
+- Para permitir la sanación automática de enlaces rotos en `graph/` sin acoplarse a `parser/`, cada nodo/actualización entregada a `LinkGraph` provee las claves normalizadas de destino (sin sensibilidad a mayúsculas ni extensión `.md`, siguiendo la misma regla determinista del dominio) para que `graph/` vincule referencias pendientes con nuevas notas creadas o renombradas.
+- En consultas de búsqueda con múltiples palabras separadas por espacios, se priorizan documentos que contengan todos los términos buscados (lógica conjuntiva `AND` por defecto para precisión en bóvedas grandes), sumando mayor puntaje por coincidencias en el título que en el cuerpo.
+- El fragmento de contexto (*snippet*) en `SearchHit` muestra una ventana acotada y legible alrededor de la primera coincidencia relevante en el cuerpo (por ejemplo, ~120–160 caracteres con elipsis cuando se trunca), o el inicio del cuerpo si la coincidencia ocurrió únicamente en el título.
