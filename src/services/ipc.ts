@@ -1,0 +1,355 @@
+import type {
+  ExternalChangeEvent,
+  NoteDocument,
+  SearchHit,
+  VaultError,
+  VaultErrorCode,
+  VaultNode,
+} from "../types/contracts.ts";
+
+export interface VaultIpcClient {
+  abrir_boveda(root_path: string): Promise<VaultNode>;
+  leer_nota(path: string): Promise<NoteDocument>;
+  guardar_nota(path: string, content: string): Promise<NoteDocument>;
+  crear_nota(path: string, content: string): Promise<NoteDocument>;
+  eliminar_nota(path: string): Promise<void>;
+  renombrar_nota(old_path: string, new_path: string): Promise<NoteDocument>;
+  previsualizar_md(content: string): Promise<string>;
+  buscar_notas(query: string): Promise<SearchHit[]>;
+  subscribeVaultChanged(
+    handler: (event: ExternalChangeEvent) => void,
+  ): Promise<() => void>;
+}
+
+interface MockNoteRecord {
+  path: string;
+  content: string;
+}
+
+function makeError(code: VaultErrorCode, message: string): VaultError {
+  return { code, message };
+}
+
+function validateVaultPath(rawPath: string): string {
+  const normalized = rawPath.replaceAll("\\", "/").trim();
+  if (
+    normalized.startsWith("/") ||
+    /^[a-zA-Z]:/.test(normalized) ||
+    normalized.split("/").some((seg) => seg === "..")
+  ) {
+    throw makeError("PathTraversal", `Path escapes vault root: ${rawPath}`);
+  }
+  if (
+    normalized.length === 0 ||
+    !normalized.endsWith(".md") ||
+    /[<>:"|?*\x00-\x1f]/.test(normalized) ||
+    normalized.endsWith("/.md") ||
+    normalized === ".md"
+  ) {
+    throw makeError("InvalidName", `Invalid note name: ${rawPath}`);
+  }
+  return normalized;
+}
+
+function deriveTitle(path: string, content: string): string {
+  const h1 = content.match(/^#\s+(.+)$/m);
+  if (h1 && h1[1].trim().length > 0) return h1[1].trim();
+  const base = path.split("/").pop() ?? path;
+  return base.replace(/\.md$/i, "");
+}
+
+function extractWikilinks(content: string): string[] {
+  const stripped = content
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/`[^`]*`/g, "");
+  const links: string[] = [];
+  const regex = /\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(stripped)) !== null) {
+    links.push(match[1].trim());
+  }
+  return links;
+}
+
+function resolveLink(
+  target: string,
+  allPaths: Set<string>,
+): string | null {
+  const candidate = target.endsWith(".md") ? target : `${target}.md`;
+  if (allPaths.has(candidate)) return candidate;
+  const lower = candidate.toLowerCase();
+  for (const p of allPaths) {
+    if (p.toLowerCase() === lower || p.toLowerCase().endsWith(`/${lower}`)) {
+      return p;
+    }
+  }
+  return null;
+}
+
+function renderSimpleHtml(content: string): string {
+  if (content.length === 0) return "";
+  const escaped = content
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+  return escaped
+    .split(/\n{2,}/)
+    .map((block) => {
+      if (block.startsWith("# ")) return `<h1>${block.slice(2)}</h1>`;
+      if (block.startsWith("## ")) return `<h2>${block.slice(3)}</h2>`;
+      return `<p>${block.replaceAll("\n", "<br />")}</p>`;
+    })
+    .join("\n");
+}
+
+function buildInitialNotes(): Map<string, MockNoteRecord> {
+  return new Map<string, MockNoteRecord>([
+    [
+      "index.md",
+      {
+        path: "index.md",
+        content:
+          "# Inicio de Bóveda\nBienvenido a [[projects/alpha|Proyecto Alpha]] y [[ideas/roadmap]].\nReferencia pendiente: [[nota-inexistente]].",
+      },
+    ],
+    [
+      "projects/alpha.md",
+      {
+        path: "projects/alpha.md",
+        content:
+          "# Proyecto Alpha\nEspecificación base vinculada desde [[index]] y conectada a [[ideas/roadmap]].",
+      },
+    ],
+    [
+      "ideas/roadmap.md",
+      {
+        path: "ideas/roadmap.md",
+        content:
+          "# Roadmap\nPróximos hitos para [[projects/alpha]] con arquitectura limpia.",
+      },
+    ],
+  ]);
+}
+
+function buildTree(rootName: string, paths: string[]): VaultNode {
+  const root: VaultNode = {
+    name: rootName,
+    path: "",
+    is_dir: true,
+    children: [],
+  };
+
+  for (const fullPath of [...paths].sort()) {
+    const parts = fullPath.split("/");
+    let current = root;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const isFile = i === parts.length - 1;
+      const partialPath = parts.slice(0, i + 1).join("/");
+      let child = current.children.find((c) => c.name === part);
+      if (!child) {
+        child = {
+          name: part,
+          path: partialPath,
+          is_dir: !isFile,
+          children: [],
+        };
+        current.children.push(child);
+      }
+      current = child;
+    }
+  }
+  return root;
+}
+
+class MockVaultProvider implements VaultIpcClient {
+  private vaultRoot: string | null = null;
+  private notes = buildInitialNotes();
+  private listeners = new Set<(event: ExternalChangeEvent) => void>();
+
+  reset(): void {
+    this.vaultRoot = null;
+    this.notes = buildInitialNotes();
+    this.listeners.clear();
+  }
+
+  emitMockEvent(event: ExternalChangeEvent): void {
+    for (const listener of [...this.listeners]) {
+      listener(event);
+    }
+  }
+
+  private ensureOpen(): string {
+    if (this.vaultRoot === null) {
+      throw makeError("VaultNotOpen", "No vault is currently open.");
+    }
+    return this.vaultRoot;
+  }
+
+  private toDocument(record: MockNoteRecord): NoteDocument {
+    const allPaths = new Set(this.notes.keys());
+    const outgoing = extractWikilinks(record.content);
+    const broken_links = outgoing.filter(
+      (target) => resolveLink(target, allPaths) === null,
+    );
+    const backlinks: string[] = [];
+
+    for (const [otherPath, other] of this.notes.entries()) {
+      if (otherPath === record.path) continue;
+      const targets = extractWikilinks(other.content);
+      if (targets.some((t) => resolveLink(t, allPaths) === record.path)) {
+        backlinks.push(otherPath);
+      }
+    }
+
+    return {
+      path: record.path,
+      title: deriveTitle(record.path, record.content),
+      content: record.content,
+      html: renderSimpleHtml(record.content),
+      backlinks: backlinks.sort(),
+      broken_links,
+    };
+  }
+
+  async abrir_boveda(root_path: string): Promise<VaultNode> {
+    if (root_path.trim().length === 0) {
+      throw makeError("NotFound", "Vault directory path cannot be empty.");
+    }
+    this.vaultRoot = root_path;
+    this.notes = buildInitialNotes();
+    const name =
+      root_path.replaceAll("\\", "/").split("/").filter(Boolean).pop() ??
+      "vault";
+    return buildTree(name, [...this.notes.keys()]);
+  }
+
+  async leer_nota(path: string): Promise<NoteDocument> {
+    this.ensureOpen();
+    const valid = validateVaultPath(path);
+    const note = this.notes.get(valid);
+    if (!note) {
+      throw makeError("NotFound", `Note not found: ${valid}`);
+    }
+    return this.toDocument(note);
+  }
+
+  async guardar_nota(path: string, content: string): Promise<NoteDocument> {
+    this.ensureOpen();
+    const valid = validateVaultPath(path);
+    const existing = this.notes.get(valid);
+    if (!existing) {
+      throw makeError("NotFound", `Cannot save missing note: ${valid}`);
+    }
+    const updated: MockNoteRecord = { path: valid, content };
+    this.notes.set(valid, updated);
+    return this.toDocument(updated);
+  }
+
+  async crear_nota(path: string, content: string): Promise<NoteDocument> {
+    this.ensureOpen();
+    const valid = validateVaultPath(path);
+    if (this.notes.has(valid)) {
+      throw makeError("AlreadyExists", `Note already exists: ${valid}`);
+    }
+    const created: MockNoteRecord = { path: valid, content };
+    this.notes.set(valid, created);
+    return this.toDocument(created);
+  }
+
+  async eliminar_nota(path: string): Promise<void> {
+    this.ensureOpen();
+    const valid = validateVaultPath(path);
+    if (!this.notes.delete(valid)) {
+      throw makeError("NotFound", `Note not found: ${valid}`);
+    }
+  }
+
+  async renombrar_nota(
+    old_path: string,
+    new_path: string,
+  ): Promise<NoteDocument> {
+    this.ensureOpen();
+    const validOld = validateVaultPath(old_path);
+    const validNew = validateVaultPath(new_path);
+    const existing = this.notes.get(validOld);
+    if (!existing) {
+      throw makeError("NotFound", `Source note not found: ${validOld}`);
+    }
+    if (this.notes.has(validNew)) {
+      throw makeError(
+        "AlreadyExists",
+        `Destination note already exists: ${validNew}`,
+      );
+    }
+    this.notes.delete(validOld);
+    const moved: MockNoteRecord = { path: validNew, content: existing.content };
+    this.notes.set(validNew, moved);
+    return this.toDocument(moved);
+  }
+
+  async previsualizar_md(content: string): Promise<string> {
+    return renderSimpleHtml(content);
+  }
+
+  async buscar_notas(query: string): Promise<SearchHit[]> {
+    this.ensureOpen();
+    const q = query.trim().toLowerCase();
+    if (q.length === 0) return [];
+
+    const hits: SearchHit[] = [];
+    for (const note of this.notes.values()) {
+      const title = deriveTitle(note.path, note.content);
+      const titleMatch = title.toLowerCase().includes(q);
+      const bodyIdx = note.content.toLowerCase().indexOf(q);
+      if (!titleMatch && bodyIdx === -1) continue;
+      const start = Math.max(0, bodyIdx - 20);
+      const end = Math.min(note.content.length, (bodyIdx === -1 ? 0 : bodyIdx) + 40);
+      hits.push({
+        path: note.path,
+        title,
+        snippet: note.content.slice(start, end).replaceAll("\n", " "),
+        score: titleMatch ? 2.0 : 1.0,
+      });
+    }
+    return hits.sort((a, b) => b.score - a.score);
+  }
+
+  async subscribeVaultChanged(
+    handler: (event: ExternalChangeEvent) => void,
+  ): Promise<() => void> {
+    this.listeners.add(handler);
+    return () => {
+      this.listeners.delete(handler);
+    };
+  }
+}
+
+const mockProvider = new MockVaultProvider();
+
+export const ipcClient: VaultIpcClient = mockProvider;
+
+export const abrir_boveda = (root_path: string) =>
+  ipcClient.abrir_boveda(root_path);
+export const leer_nota = (path: string) => ipcClient.leer_nota(path);
+export const guardar_nota = (path: string, content: string) =>
+  ipcClient.guardar_nota(path, content);
+export const crear_nota = (path: string, content: string) =>
+  ipcClient.crear_nota(path, content);
+export const eliminar_nota = (path: string) => ipcClient.eliminar_nota(path);
+export const renombrar_nota = (old_path: string, new_path: string) =>
+  ipcClient.renombrar_nota(old_path, new_path);
+export const previsualizar_md = (content: string) =>
+  ipcClient.previsualizar_md(content);
+export const buscar_notas = (query: string) => ipcClient.buscar_notas(query);
+export const subscribeVaultChanged = (
+  handler: (event: ExternalChangeEvent) => void,
+) => ipcClient.subscribeVaultChanged(handler);
+
+export function emitMockVaultChange(event: ExternalChangeEvent): void {
+  mockProvider.emitMockEvent(event);
+}
+
+export function resetMockSession(): void {
+  mockProvider.reset();
+}

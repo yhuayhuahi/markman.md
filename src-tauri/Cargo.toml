@@ -1,0 +1,17 @@
+[package]
+name = "markman_app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "markman_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2.13.0", features = [] }
+vault_core = { path = "../crates/vault_core" }
