@@ -70,3 +70,19 @@ test("US3: BacklinksPanel renders clean empty messages for empty sections", () =
   assert.match(html, /Ninguna otra nota enlaza hacia esta nota todavía/);
   assert.match(html, /No se detectaron enlaces rotos en esta nota/);
 });
+
+test("FR-012: BacklinksPanel renders topbar with collapse button when onCollapse is provided", () => {
+  const html = renderToStaticMarkup(
+    createElement(BacklinksPanel, {
+      activePath: "index.md",
+      backlinks: [],
+      brokenLinks: [],
+      onSelectNote: () => {},
+      onCollapse: () => {},
+    }),
+  );
+
+  assert.match(html, /mm-backlinks-topbar/);
+  assert.match(html, /Ocultar panel de relaciones/);
+  assert.match(html, /Relaciones/);
+});

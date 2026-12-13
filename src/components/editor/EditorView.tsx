@@ -10,9 +10,54 @@ import { useEditorSession } from "./useEditorSession.ts";
 import { classifyAnchorClick } from "./wikilinkDom.ts";
 import "./editor.css";
 
+const MODE_CYCLE_ORDER: readonly EditorViewMode[] = ["edit", "split", "preview"];
+
+const MODE_META: Record<EditorViewMode, { label: string; nextLabel: string }> = {
+  edit: { label: "Edición", nextLabel: "Dividida" },
+  split: { label: "Dividida", nextLabel: "Lectura" },
+  preview: { label: "Lectura", nextLabel: "Edición" },
+};
+
+function ModeIcon({ mode }: { mode: EditorViewMode }) {
+  if (mode === "edit") {
+    return (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 20h9" />
+        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
+      </svg>
+    );
+  }
+  if (mode === "split") {
+    return (
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <line x1="12" y1="4" x2="12" y2="20" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
 export interface EditorViewProps {
   /** Ruta relativa de la nota abierta, o null si no hay nota seleccionada. */
   notePath: string | null;
+  /** Lista de rutas abiertas como pestañas (solo rutas, sin caché HTML en RAM). */
+  openTabs?: readonly string[];
+  /** Callback al seleccionar otra pestaña (ejecutado tras flush saliente exitoso). */
+  onSelectTab?: (path: string) => void;
+  /** Callback al cerrar una pestaña (ejecutado tras flush saliente exitoso si es la activa). */
+  onCloseTab?: (path: string) => void;
+  /** Estado de colapso del panel izquierdo para mostrar botón de expansión en la barra superior. */
+  leftCollapsed?: boolean;
+  onExpandLeft?: () => void;
+  /** Estado de colapso del panel derecho para mostrar botón de expansión en la barra superior. */
+  rightCollapsed?: boolean;
+  onExpandRight?: () => void;
   /** Sección opcional (#seccion) a la que desplazar al abrir/renderizar la nota. */
   targetSection?: string | null;
   /** Modo de vista inicial si el padre no controla el estado (default: "split"). */
@@ -51,12 +96,45 @@ export function EditorView(props: EditorViewProps) {
       ? "mm-editor-workspace mm-editor-workspace--split"
       : "mm-editor-workspace";
 
+  const cycleViewMode = () => {
+    const idx = MODE_CYCLE_ORDER.indexOf(state.viewMode);
+    const next = MODE_CYCLE_ORDER[(idx + 1) % MODE_CYCLE_ORDER.length];
+    controller.setViewMode(next);
+  };
+
+  const handleSelectTab = (path: string) => {
+    void controller.flushBeforeNavigate().then((ok) => {
+      if (ok) {
+        props.onSelectTab?.(path);
+      }
+    });
+  };
+
+  const handleCloseTab = (path: string) => {
+    if (path === state.activePath) {
+      void controller.flushBeforeNavigate().then((ok) => {
+        if (ok) {
+          props.onCloseTab?.(path);
+        }
+      });
+      return;
+    }
+    props.onCloseTab?.(path);
+  };
+
+  const modeMeta = MODE_META[state.viewMode];
+
   return (
     <section className="mm-editor-shell" aria-label="Área de edición de nota">
       <EditorToolbar
         activePath={state.activePath}
-        viewMode={state.viewMode}
-        onChangeViewMode={(mode) => controller.setViewMode(mode)}
+        openTabs={props.openTabs}
+        onSelectTab={handleSelectTab}
+        onCloseTab={props.onCloseTab ? handleCloseTab : undefined}
+        leftCollapsed={props.leftCollapsed}
+        onExpandLeft={props.onExpandLeft}
+        rightCollapsed={props.rightCollapsed}
+        onExpandRight={props.onExpandRight}
       />
 
       <ExternalConflictBanner
@@ -70,55 +148,69 @@ export function EditorView(props: EditorViewProps) {
 
       {state.activePath === null ? (
         <div className="mm-editor-empty" data-testid="editor-empty-state">
-          <h2 className="mm-editor-empty-title">Ninguna nota seleccionada</h2>
+          <h2 className="mm-editor-empty-title">Ninguna nota abierta</h2>
           <p className="mm-editor-empty-subtitle">
-            Selecciona una nota existente en el explorador o sigue un enlace interno para comenzar a escribir o leer.
+            Selecciona una carpeta y abre una nota desde el explorador para comenzar a escribir o leer.
           </p>
         </div>
       ) : (
-        <div className={workspaceClass}>
-          {showEditor ? (
-            <div className="mm-pane mm-pane--editor">
-              <MarkdownTextarea
-                value={state.draftContent}
-                disabled={state.isLoading}
-                onChange={(next) => controller.updateDraft(next)}
-              />
-            </div>
-          ) : null}
+        <div className="mm-editor-stage">
+          <button
+            type="button"
+            className="mm-floating-mode-btn"
+            data-view-mode={state.viewMode}
+            title={`Modo actual: ${modeMeta.label} — clic para cambiar a ${modeMeta.nextLabel}`}
+            aria-label={`Modo actual: ${modeMeta.label}. Cambiar a ${modeMeta.nextLabel}`}
+            onClick={cycleViewMode}
+          >
+            <ModeIcon mode={state.viewMode} />
+            <span>{modeMeta.label}</span>
+          </button>
 
-          {showPreview ? (
-            <div className="mm-pane mm-pane--preview">
-              <MarkdownPreview
-                html={state.previewHtml}
-                isLoading={state.isLoading}
-                pendingSection={state.pendingSection}
-                onSectionScrolled={() => controller.clearPendingSection()}
-                onAnchorClick={(anchor) => {
-                  const action = classifyAnchorClick(anchor);
-                  if (action.kind === "wikilink") {
-                    void controller.flushBeforeNavigate().then((ok) => {
-                      if (ok) {
-                        props.onNavigate?.(action.target, action.section);
-                      }
-                    });
-                    return;
-                  }
-                  if (action.kind === "broken") {
-                    if (props.onBrokenLinkClick) {
-                      props.onBrokenLinkClick(action.target, action.label);
-                    } else {
-                      controller.showBrokenLinkNotice(action.target);
+          <div className={workspaceClass}>
+            {showEditor ? (
+              <div className="mm-pane mm-pane--editor">
+                <MarkdownTextarea
+                  value={state.draftContent}
+                  disabled={state.isLoading}
+                  onChange={(next) => controller.updateDraft(next)}
+                />
+              </div>
+            ) : null}
+
+            {showPreview ? (
+              <div className="mm-pane mm-pane--preview">
+                <MarkdownPreview
+                  html={state.previewHtml}
+                  isLoading={state.isLoading}
+                  pendingSection={state.pendingSection}
+                  onSectionScrolled={() => controller.clearPendingSection()}
+                  onAnchorClick={(anchor) => {
+                    const action = classifyAnchorClick(anchor);
+                    if (action.kind === "wikilink") {
+                      void controller.flushBeforeNavigate().then((ok) => {
+                        if (ok) {
+                          props.onNavigate?.(action.target, action.section);
+                        }
+                      });
+                      return;
                     }
-                    return;
-                  }
-                  if (action.kind === "external") {
-                    props.onExternalLinkClick?.(action.href);
-                  }
-                }}
-              />
-            </div>
-          ) : null}
+                    if (action.kind === "broken") {
+                      if (props.onBrokenLinkClick) {
+                        props.onBrokenLinkClick(action.target, action.label);
+                      } else {
+                        controller.showBrokenLinkNotice(action.target);
+                      }
+                      return;
+                    }
+                    if (action.kind === "external") {
+                      props.onExternalLinkClick?.(action.href);
+                    }
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
         </div>
       )}
 

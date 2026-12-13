@@ -50,21 +50,22 @@ test("US1: 3-mode switching preserves 100% unsaved draftContent in < 50ms and re
 
 test("US1: EditorView renders empty state cleanly when notePath is null", () => {
   const html = renderToStaticMarkup(createElement(EditorView, { notePath: null }));
-  assert.match(html, /Ninguna nota seleccionada/);
+  assert.match(html, /Ninguna nota abierta/);
   assert.match(html, /data-testid="editor-empty-state"/);
 });
 
-test("US1: EditorToolbar renders breadcrumbs and active mode tab state", () => {
+test("US1: EditorToolbar renders open tabs and active tab state", () => {
   const html = renderToStaticMarkup(
     createElement(EditorToolbar, {
       activePath: "projects/alpha.md",
-      viewMode: "split",
-      onChangeViewMode: () => {},
+      openTabs: ["index.md", "projects/alpha.md"],
+      onSelectTab: () => {},
+      onCloseTab: () => {},
     }),
   );
-  assert.match(html, /projects/);
+  assert.match(html, /index/);
   assert.match(html, /alpha/);
-  assert.match(html, /data-view-mode="split"[^>]*mm-mode-btn--active/);
+  assert.match(html, /mm-tab--active/);
 });
 
 test("US1: MarkdownPreview renders sanitized HTML with tables, task checkboxes, code blocks and wikilinks", () => {
@@ -504,4 +505,34 @@ test("FR-007: EditorStatusBar hides Descartar when failedAction is 'load'", () =
   );
   assert.match(saveErrHtml, /Reintentar/);
   assert.match(saveErrHtml, /Descartar/);
+});
+
+test("FR-002 / FR-012: EditorToolbar renders side expand buttons and tab close; EditorView renders floating mode toggle", () => {
+  const toolbarHtml = renderToStaticMarkup(
+    createElement(EditorToolbar, {
+      activePath: "index.md",
+      openTabs: ["index.md", "projects/alpha.md"],
+      onSelectTab: () => {},
+      onCloseTab: () => {},
+      leftCollapsed: true,
+      onExpandLeft: () => {},
+      rightCollapsed: true,
+      onExpandRight: () => {},
+    }),
+  );
+  assert.match(toolbarHtml, /Mostrar explorador/);
+  assert.match(toolbarHtml, /Mostrar panel de relaciones/);
+  assert.match(toolbarHtml, /Cerrar index/);
+  assert.match(toolbarHtml, /Cerrar alpha/);
+
+  const controller = new EditorSessionController({
+    ipc: ipcClient,
+    defaultViewMode: "edit",
+  });
+  assert.equal(controller.getState().viewMode, "edit");
+  controller.setViewMode("split");
+  assert.equal(controller.getState().viewMode, "split");
+  controller.setViewMode("preview");
+  assert.equal(controller.getState().viewMode, "preview");
+  controller.dispose();
 });

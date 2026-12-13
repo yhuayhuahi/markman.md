@@ -17,6 +17,18 @@ export type EditorViewMode = "edit" | "preview" | "split";
 export interface EditorViewProps {
   /** Ruta relativa de la nota abierta, o null si no hay nota seleccionada. */
   notePath: string | null;
+  /** Lista de rutas abiertas como pestañas (solo rutas, sin caché HTML en RAM). */
+  openTabs?: readonly string[];
+  /** Callback al seleccionar otra pestaña (ejecutado tras flush saliente exitoso). */
+  onSelectTab?: (path: string) => void;
+  /** Callback al cerrar una pestaña (ejecutado tras flush saliente exitoso si es la activa). */
+  onCloseTab?: (path: string) => void;
+  /** Estado de colapso del panel izquierdo para mostrar botón de expansión en la barra superior. */
+  leftCollapsed?: boolean;
+  onExpandLeft?: () => void;
+  /** Estado de colapso del panel derecho para mostrar botón de expansión en la barra superior. */
+  rightCollapsed?: boolean;
+  onExpandRight?: () => void;
   /** Sección opcional (#seccion) a la que desplazar al abrir/renderizar la nota. */
   targetSection?: string | null;
   /** Modo de vista inicial si el padre no controla el estado (default: "split"). */
@@ -60,6 +72,8 @@ export interface BacklinksPanelProps {
   onSelectNote: (targetPath: string) => void;
   /** Callback opcional al hacer clic sobre un enlace roto en el panel. */
   onBrokenLinkClick?: (target: string) => void;
+  /** Callback opcional para contraer este panel lateral desde su cabecera superior. */
+  onCollapse?: () => void;
 }
 ```
 

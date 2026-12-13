@@ -1,63 +1,107 @@
-import type { EditorViewMode } from "./editorSession.ts";
-
 export interface EditorToolbarProps {
   activePath: string | null;
-  viewMode: EditorViewMode;
-  onChangeViewMode: (mode: EditorViewMode) => void;
+  openTabs?: readonly string[];
+  onSelectTab?: (path: string) => void;
+  onCloseTab?: (path: string) => void;
+  leftCollapsed?: boolean;
+  onExpandLeft?: () => void;
+  rightCollapsed?: boolean;
+  onExpandRight?: () => void;
 }
 
-const VIEW_MODE_OPTIONS: ReadonlyArray<{ mode: EditorViewMode; label: string }> = [
-  { mode: "edit", label: "Edición" },
-  { mode: "split", label: "Dividida" },
-  { mode: "preview", label: "Lectura" },
-];
+function getTabLabel(path: string): string {
+  const parts = path.split("/").filter(Boolean);
+  const file = parts[parts.length - 1] ?? path;
+  return file.replace(/\.md$/i, "");
+}
 
 export function EditorToolbar({
   activePath,
-  viewMode,
-  onChangeViewMode,
+  openTabs,
+  onSelectTab,
+  onCloseTab,
+  leftCollapsed,
+  onExpandLeft,
+  rightCollapsed,
+  onExpandRight,
 }: EditorToolbarProps) {
-  const segments = activePath ? activePath.split("/").filter(Boolean) : [];
+  const tabs =
+    openTabs && openTabs.length > 0
+      ? openTabs
+      : activePath
+        ? [activePath]
+        : [];
 
   return (
     <header className="mm-editor-toolbar">
-      <nav className="mm-breadcrumbs" aria-label="Ruta de la nota">
-        {segments.length === 0 ? (
-          <span className="mm-breadcrumb-item">Sin nota seleccionada</span>
+      {leftCollapsed && onExpandLeft ? (
+        <button
+          type="button"
+          className="mm-panel-icon-btn mm-panel-icon-btn--edge-left"
+          title="Mostrar explorador"
+          aria-label="Mostrar explorador"
+          onClick={onExpandLeft}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <line x1="9" y1="3" x2="9" y2="21" />
+          </svg>
+        </button>
+      ) : null}
+
+      <div className="mm-tabs-strip" role="tablist" aria-label="Notas abiertas">
+        {tabs.length === 0 ? (
+          <span className="mm-tabs-empty">Sin pestañas abiertas</span>
         ) : (
-          segments.map((segment, index) => {
-            const isLast = index === segments.length - 1;
-            const display = isLast ? segment.replace(/\.md$/i, "") : segment;
+          tabs.map((tabPath) => {
+            const isActive = tabPath === activePath;
+            const label = getTabLabel(tabPath);
             return (
-              <span key={`${index}-${segment}`} className="mm-breadcrumb-item">
-                {index > 0 ? <span className="mm-breadcrumb-sep"> / </span> : null}
-                <span className={isLast ? "mm-breadcrumb-item--active" : undefined}>
-                  {display}
-                </span>
-              </span>
+              <div
+                key={tabPath}
+                role="tab"
+                aria-selected={isActive}
+                title={tabPath}
+                className={`mm-tab${isActive ? " mm-tab--active" : ""}`}
+                onClick={() => {
+                  if (!isActive) onSelectTab?.(tabPath);
+                }}
+              >
+                <span className="mm-tab-label">{label}</span>
+                {onCloseTab ? (
+                  <button
+                    type="button"
+                    className="mm-tab-close"
+                    aria-label={`Cerrar ${label}`}
+                    title={`Cerrar ${label}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onCloseTab(tabPath);
+                    }}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
             );
           })
         )}
-      </nav>
-
-      <div className="mm-mode-switcher" role="tablist" aria-label="Modo de vista del editor">
-        {VIEW_MODE_OPTIONS.map(({ mode, label }) => {
-          const isActive = viewMode === mode;
-          return (
-            <button
-              key={mode}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              data-view-mode={mode}
-              className={`mm-mode-btn${isActive ? " mm-mode-btn--active" : ""}`}
-              onClick={() => onChangeViewMode(mode)}
-            >
-              {label}
-            </button>
-          );
-        })}
       </div>
+
+      {rightCollapsed && onExpandRight ? (
+        <button
+          type="button"
+          className="mm-panel-icon-btn mm-panel-icon-btn--edge-right"
+          title="Mostrar panel de relaciones"
+          aria-label="Mostrar panel de relaciones"
+          onClick={onExpandRight}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <line x1="15" y1="3" x2="15" y2="21" />
+          </svg>
+        </button>
+      ) : null}
     </header>
   );
 }

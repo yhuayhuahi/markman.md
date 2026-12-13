@@ -67,21 +67,21 @@ src/
     │   ├── wikilinkDom.ts              # Clasificación de clics en <a> (contrato 003) y búsqueda
     │   │                               # de encabezados por texto normalizado para #seccion
     │   ├── useEditorSession.ts         # Hook React 19 que conecta editorSession con suscripción vault-changed
-    │   ├── EditorToolbar.tsx           # Breadcrumbs de ruta relativa + selector de 3 modos (Edición/Dividida/Lectura)
+    │   ├── EditorToolbar.tsx           # Barra superior (38px) con pestañas de notas abiertas y botones opcionales de expansión lateral
     │   ├── ExternalConflictBanner.tsx  # Aviso no intrusivo para Modified / Renamed / Deleted y notices
     │   ├── MarkdownTextarea.tsx        # Lienzo Markdown puro ergonómico (Tab 2 espacios, foco estable)
     │   ├── MarkdownPreview.tsx         # Visor HTML sanitizado, delegación de clics y scroll #seccion
     │   ├── EditorStatusBar.tsx         # Indicador discreto en esquina inferior derecha (estado + palabras/chars)
-    │   ├── EditorView.tsx              # Composición principal (incluye estado vacío cuando notePath === null)
-    │   ├── editor.css                  # Estilos Obsidian + paleta One Dark Pro / Gemini Chat con tokens --mm-*
+    │   ├── EditorView.tsx              # Composición principal (incluye botón flotante cíclico de 3 modos y estado vacío)
+    │   ├── editor.css                  # Estilos Obsidian + paleta One Dark Pro / Gemini Chat con tokens --mm-* y scrollbars oscuros
     │   ├── tsxTestLoader.mjs           # Hook local node:module (vite.transformWithOxc + stub .css) para node --test
     │   ├── editorSession.test.ts       # Pruebas unitarias/integración (doble debounce, carreras, vault-changed, FR-008)
     │   └── wikilinkDom.test.ts         # Pruebas de contrato HTML 003, preventDefault, #seccion y renderizado JSX
     └── backlinks/
         ├── index.ts                    # Exportaciones públicas (BacklinksPanel, BacklinksPanelProps)
         ├── backlinksModel.ts           # Transformación pura de rutas a BacklinkDisplayItem (título + carpeta)
-        ├── BacklinksPanel.tsx          # Panel lateral derecho: Backlinks entrantes + Enlaces rotos + estados vacíos
-        ├── backlinks.css               # Estilos panel derecho con tokens --mm-* coherentes con editor.css
+        ├── BacklinksPanel.tsx          # Panel lateral derecho: cabecera colapsable (38px), Backlinks entrantes + Enlaces rotos + estados vacíos
+        ├── backlinks.css               # Estilos panel derecho con tokens --mm-* coherentes con editor.css y scrollbars oscuros
         └── backlinks.test.ts           # Pruebas unitarias de modelo y renderizado JSX (listas, vacíos, clics)
 ```
 

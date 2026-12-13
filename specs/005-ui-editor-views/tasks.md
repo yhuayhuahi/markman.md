@@ -175,3 +175,12 @@ Task: "T008 [P] [US1] Implement MarkdownPreview in src/components/editor/Markdow
 - [X] T028 Fix React 19 `<StrictMode>` effect cleanup/remount lifecycle in `src/components/editor/useEditorSession.ts` (and `src/components/editor/editorSession.ts` if needed) so `EditorSessionController` is not left permanently `disposed` after StrictMode's simulated unmount/remount, and add a lifecycle test covering mount -> cleanup -> remount per `US1` / `plan.md` (`partial`)
 - [X] T029 Guard `MarkdownPreview` (`src/components/editor/MarkdownPreview.tsx` and `src/components/editor/EditorView.tsx`) so `pendingSection` is not cleared while `isLoading` is `true` or `html` is empty before `leer_nota` resolves, and add a test verifying `#seccion` scroll triggers once rendered HTML arrives per `FR-010` / `US3/AC2` (`partial`)
 - [X] T030 Render the `Descartar` button in `src/components/editor/EditorStatusBar.tsx` only when `saveStatus.failedAction !== "load"` so initial note load failures (`failedAction: "load"`) do not transition to `"saved"` on discard per `FR-007` (`partial`)
+
+---
+
+## Phase 9: UI Refinement (Tabs, Floating Mode Cycle, Collapse Header & Dark Scrollbars)
+
+- [X] T031 Implement open-tabs bar (`38px`) with optional side-panel expand controls in `src/components/editor/EditorToolbar.tsx` and `FR-008` tab-switch/close flush plus floating single-button mode cycler (`Edición → Dividida → Lectura`) in `src/components/editor/EditorView.tsx`
+- [X] T032 Add aligned `38px` collapsible header (`onCollapse`) in `src/components/backlinks/BacklinksPanel.tsx` and dark minimalist scrollbars across `src/components/editor/editor.css` and `src/components/backlinks/backlinks.css`
+- [X] T033 Update SDD specifications and contracts (`specs/005-ui-editor-views/spec.md`, `contracts/component-contracts.md`, `plan.md`) to document open tabs, floating mode cycler, collapsible header, and dark scrollbars
+- [X] T034 Add unit tests in `src/components/editor/editorSession.test.ts` and `src/components/backlinks/backlinks.test.ts` covering tabs/expand controls, floating mode button, and collapsible `BacklinksPanel` header
