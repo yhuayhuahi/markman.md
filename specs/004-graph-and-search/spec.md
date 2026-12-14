@@ -12,7 +12,7 @@
 
 ### User Story 1 - Grafo Bidireccional con Backlinks Instantáneos y Sanación de Enlaces Rotos (Priority: P1)
 
-Como autor de una bóveda de notas conectadas, necesito conocer instantáneamente qué notas apuntan hacia la nota abierta (backlinks) y qué referencias salientes están rotas, con la seguridad de que al editar, crear, renombrar o eliminar notas el grafo se actualizará incrementalmente limpiando enlaces antiguos y sanando automáticamente enlaces rotos cuando se cree la nota faltante.
+Como **autor de notas conectadas**, quiero ver al instante quién enlaza a mi nota y qué enlaces están rotos, y que todo se actualice al editar, crear, renombrar o borrar, para confiar en mi red de notas sin reabrir la bóveda.
 
 **Why this priority**: Mantiene viva y confiable la red de conocimiento entre notas en todo momento; sin limpieza exacta de aristas previas ni sanación reactiva de enlaces rotos, el usuario vería backlinks fantasma o alertas obsoletas que obligarían a reabrir la bóveda.
 
@@ -29,7 +29,7 @@ Como autor de una bóveda de notas conectadas, necesito conocer instantáneament
 
 ### User Story 2 - Búsqueda Rápida Insensible a Mayúsculas y Tildes con Relevancia y Contexto (Priority: P2)
 
-Como usuario buscando información dentro de su bóveda, necesito encontrar notas al instante sin importar diferencias de mayúsculas, minúsculas o tildes, recibiendo resultados ordenados donde las coincidencias en el título tengan prioridad sobre las del contenido, acompañados de un fragmento legible alrededor del hallazgo, y reflejando de inmediato cualquier nota creada, editada, renombrada o eliminada.
+Como **usuario que busca algo en sus notas**, quiero resultados sin importar mayúsculas ni tildes, con el título primero y un fragmento de contexto, para encontrar la nota correcta rápido.
 
 **Why this priority**: Permite recuperar conocimiento con mínima fricción cognitiva y ortográfica en español y otros idiomas acentuados, manteniendo el índice sincronizado nota por nota sin reconstrucciones completas costosas.
 
@@ -44,7 +44,7 @@ Como usuario buscando información dentro de su bóveda, necesito encontrar nota
 
 ### User Story 3 - Escalabilidad y Bajo Consumo de RAM en Bóvedas de Miles de Notas (Priority: P3)
 
-Como usuario con una bóveda extensa de más de 1.000 notas abierta durante sesiones prolongadas, necesito que la carga inicial y las actualizaciones incrementales del grafo y del buscador respondan con fluidez instantánea y ocupen un volumen mínimo de memoria RAM, sin almacenar copias de HTML renderizado.
+Como **usuario con una bóveda grande**, quiero que cargar y actualizar el grafo y el buscador sea fluido y use poca memoria, para que la app no se vuelva lenta al crecer mis notas.
 
 **Why this priority**: Respalda directamente el principio constitucional de huella mínima de memoria y alto rendimiento, evitando que el crecimiento de la bóveda degrade la velocidad de escritura o agote recursos del equipo.
 
