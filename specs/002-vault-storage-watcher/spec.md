@@ -12,7 +12,7 @@
 
 ### User Story 1 - Apertura, Exploración Jerárquica y Lectura Segura de Bóveda (Priority: P1)
 
-Como usuario que almacena sus notas en una carpeta local de su equipo, necesito abrir dicha carpeta como bóveda para obtener el árbol completo de subcarpetas y archivos Markdown (excluyendo directorios ocultos como `.git`) y leer el contenido textual UTF-8 de cualquier nota seleccionada, con la seguridad de que ninguna operación podrá leer fuera de la carpeta abierta.
+Como **usuario con notas en una carpeta local**, quiero abrirla como bóveda, ver su árbol y leer cualquier nota, para trabajar con mis archivos sin que nada lea fuera de esa carpeta.
 
 **Why this priority**: Constituye la capacidad base sobre la cual descansan todas las demás funciones del producto; sin lectura confiable del árbol y de los archivos `.md` locales bajo validación estricta de rutas, no es posible visualizar, indexar ni editar notas.
 
@@ -28,7 +28,7 @@ Como usuario que almacena sus notas en una carpeta local de su equipo, necesito 
 
 ### User Story 2 - Ciclo de Vida de Notas con Escritura Atómica Garantizada (Priority: P2)
 
-Como autor de notas, necesito crear nuevas notas, guardar modificaciones sobre notas existentes, renombrarlas o moverlas dentro de la bóveda y eliminar notas que ya no necesito, con garantía de escritura atómica para que un cierre inesperado o fallo del equipo jamás corrompa ni trunque mis archivos en disco.
+Como **autor de notas**, quiero crear, guardar, renombrar y eliminar notas con escritura atómica, para que un cierre inesperado nunca corrompa mis archivos.
 
 **Why this priority**: Los archivos `.md` locales son la única fuente de verdad del usuario; proteger cada escritura contra corrupción parcial y validar nombres y colisiones es indispensable para evitar pérdida irreversible de información.
 
@@ -44,7 +44,7 @@ Como autor de notas, necesito crear nuevas notas, guardar modificaciones sobre n
 
 ### User Story 3 - Observación de Cambios Externos con Filtro Anti-Bucle (Priority: P3)
 
-Como usuario que combina la aplicación con herramientas externas sobre la misma carpeta (como agentes de IA, scripts de terminal o control de versiones), necesito que el sistema detecte en segundo plano cualquier creación, modificación, renombrado o eliminación externa de archivos `.md` y emita notificaciones limpias sin disparar alertas redundantes por mis propios guardados internos.
+Como **usuario que combina la app con agentes de IA, scripts o git**, quiero que los cambios externos se detecten sin avisos por mis propios guardados, para ver siempre lo que hay en disco.
 
 **Why this priority**: Habilita flujos híbridos modernos donde agentes externos o comandos de consola editan notas en vivo mientras la bóveda está abierta, evitando bucles de retroalimentación y reindexaciones duplicadas causadas por las propias escrituras de la aplicación.
 
