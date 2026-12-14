@@ -12,7 +12,7 @@
 
 ### User Story 1 - Extracción y Resolución Determinista de Wikilinks (Priority: P1)
 
-Como autor de una bóveda de conocimiento interconectada, necesito escribir referencias internas usando formatos simples y flexibles (`[[nota]]`, `[[carpeta/nota]]`, `[[nota|alias]]`, `[[nota#seccion]]` y `[[nota#seccion|alias]]`) con la certeza de que el sistema extraerá únicamente enlaces reales (ignorando ejemplos dentro de código) y los resolverá de manera consistente contra las notas existentes de mi bóveda o los clasificará como enlaces rotos.
+Como **autor de notas** que organiza una bóveda interconectada, quiero enlazar mis notas con formatos simples (`[[nota]]`, `[[carpeta/nota]]`, `[[nota|alias]]`, `[[nota#seccion]]` y `[[nota#seccion|alias]]`), para que solo mis enlaces reales (no los ejemplos dentro de código) se resuelvan siempre contra la misma nota o se marquen como rotos.
 
 **Why this priority**: La extracción y resolución exacta de enlaces internos es la base matemática tanto del grafo de conocimiento (backlinks y enlaces rotos) como de la navegación entre notas; cualquier falso positivo en bloques de código o fallo de normalización degradaría múltiples capacidades del producto.
 
@@ -28,7 +28,7 @@ Como autor de una bóveda de conocimiento interconectada, necesito escribir refe
 
 ### User Story 2 - Conversión Determinista de Markdown Extendido a HTML Seguro (Priority: P2)
 
-Como usuario que redacta notas técnicas y estructuradas, necesito que mi texto Markdown enriquecido (encabezados, tablas, listas de tareas, bloques de código con identificador de lenguaje, tachado, citas y enlaces estándar) se transforme de manera idéntica y predecible en HTML limpio, bloqueando cualquier intento de ejecutar scripts o contenido incrustado peligroso.
+Como **redactor de notas técnicas**, quiero escribir Markdown enriquecido (encabezados, tablas, listas de tareas, bloques de código con lenguaje, tachado, citas y enlaces), para leerlo como HTML limpio y predecible sin que contenido pegado de fuentes externas pueda ejecutar nada.
 
 **Why this priority**: Proporciona la visualización fiel del contenido de cada nota mientras garantiza seguridad obligatoria frente a ataques de inyección HTML/XSS provenientes de fragmentos copiados de fuentes externas.
 
@@ -43,7 +43,7 @@ Como usuario que redacta notas técnicas y estructuradas, necesito que mi texto 
 
 ### User Story 3 - Renderizado Clicable de Wikilinks Válidos y Enlaces Rotos (Priority: P3)
 
-Como lector explorando la vista previa de una nota, necesito que las referencias `[[wikilinks]]` fuera de bloques de código aparezcan como enlaces internos interactivos con su texto visible apropiado (alias o nombre limpio), metadatos claros para que la interfaz navegue a la nota/sección destino y una distinción visual inmediata cuando el enlace está roto.
+Como **lector que navega la vista previa**, quiero que cada `[[wikilink]]` sea un enlace clicable con su alias o nombre limpio y que los rotos se distingan a simple vista, para saltar entre notas y detectar las que faltan crear.
 
 **Why this priority**: Cierra la experiencia de lectura interactiva permitiendo saltar entre notas conectadas desde la vista previa y detectar visualmente notas pendientes de creación sin acoplar el módulo de renderizado con el analizador de enlaces.
 
@@ -106,3 +106,5 @@ Como lector explorando la vista previa de una nota, necesito que las referencias
 - Los enlaces web externos estándar en Markdown (`[texto](https://...)` o `mailto:...`) se conservan con esquemas seguros permitidos (`http`, `https`, `mailto`), mientras que cualquier esquema no incluido en la lista blanca segura es eliminado por el sanitizador.
 - Para bloques de código con identificador de lenguaje (ej. ```` ```rust ```` o ```` ```python ````), el HTML sanitizado preserva la clase o atributo estándar de identificación de lenguaje (como `language-<id>` o `data-lang`) sin ejecutar resaltado basado en scripts dinámicos inseguros.
 - Un `[[wikilink]]` se considera sintácticamente válido únicamente cuando abre con `[[` y cierra con `]]` dentro de la misma línea lógica sin contener saltos de línea ni tener un objetivo vacío antes de `#` o `|`.
+- **Contrato congelado (decisión de planificación, 2026-12-12)**: `WikiLinkParser::extract_wikilinks` devuelve solo el destino de cada enlace. La sección y el alias que exige el escenario 1 de la Historia 1 se exponen con un método propio de `parser/` (`extract_references`), sin modificar `domain.rs`.
+- **Lógica espejo (decisión de planificación, 2026-12-12)**: como `MarkdownRenderer` solo recibe las rutas existentes y no puede importar `parser/`, la sintaxis y la resolución de wikilinks viven en un archivo `syntax.rs` idéntico en `parser/` y `renderer/`. Una prueba en `crates/vault_core/tests/` falla si las copias divergen; es la única excepción a FR-001, junto con las dependencias en `Cargo.toml`. Sustituye al «contexto de resolución precalculado» mencionado arriba.
