@@ -128,6 +128,29 @@ fn refuses_to_overwrite_or_touch_missing_notes() {
 }
 
 #[test]
+fn case_only_rename_refuses_to_overwrite_distinct_note() {
+    let (_dir, storage) = vault();
+    storage.create_note("nota.md", "uno").expect("create");
+    match storage.create_note("Nota.md", "dos") {
+        Err(VaultError::AlreadyExists(_)) => {
+            storage
+                .rename_note("nota.md", "Nota.md")
+                .expect("case-only rename on case-insensitive filesystem");
+            assert_eq!(storage.read_note("Nota.md").expect("read"), "uno");
+        }
+        Ok(()) => {
+            assert!(matches!(
+                storage.rename_note("nota.md", "Nota.md"),
+                Err(VaultError::AlreadyExists(_))
+            ));
+            assert_eq!(storage.read_note("nota.md").expect("intact"), "uno");
+            assert_eq!(storage.read_note("Nota.md").expect("intact"), "dos");
+        }
+        Err(other) => panic!("unexpected error creating Nota.md: {other:?}"),
+    }
+}
+
+#[test]
 fn rejects_traversal_and_invalid_names() {
     let (_dir, storage) = vault();
     for path in [

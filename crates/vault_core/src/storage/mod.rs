@@ -108,6 +108,25 @@ fn write_atomically(
     result
 }
 
+/// Returns `true` when `from` and `to` resolve to the same physical file on disk.
+fn is_same_file(from: &Path, to: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!(
+            (fs::symlink_metadata(from), fs::symlink_metadata(to)),
+            (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino()
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        matches!(
+            (fs::canonicalize(from), fs::canonicalize(to)),
+            (Ok(a), Ok(b)) if a == b
+        )
+    }
+}
+
 /// Moves `from` to `to` failing if `to` exists, where the filesystem allows it.
 fn publish_new(from: &Path, to: &Path) -> io::Result<()> {
     match fs::hard_link(from, to) {
@@ -184,9 +203,9 @@ impl VaultStorage for LocalVaultStorage {
         let (old, from) = vault.existing(old_path)?;
         let (new, to) = vault.resolve(new_path)?;
         let mut known = vault.lock();
-        // On case-insensitive filesystems a case-only rename "exists" already.
+        // On case-insensitive filesystems a case-only rename targets the same physical file.
         let case_only = old.to_lowercase() == new.to_lowercase() && old != new;
-        if !case_only && fs::symlink_metadata(&to).is_ok() {
+        if fs::symlink_metadata(&to).is_ok() && !(case_only && is_same_file(&from, &to)) {
             return Err(VaultError::AlreadyExists(new));
         }
         if let Some(parent) = to.parent() {

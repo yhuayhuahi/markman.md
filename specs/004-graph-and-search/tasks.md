@@ -7,3 +7,8 @@
 - [X] T005 [US2] Pruebas en crates/vault_core/src/search/tests.rs
 - [X] T006 [US3] Rendimiento en crates/vault_core/tests/index_performance.rs
 - [X] T007 Paridad de resolución en crates/vault_core/tests/link_resolution_parity.rs
+
+
+## Phase 1: Convergence
+
+- [X] T008 Add a 200+ mixed-mutation (upsert, rename, remove) consistency test in `crates/vault_core/src/search/tests.rs` comparing incremental `MemorySearchIndex` results against a freshly hydrated instance per SC-003 (partial)
