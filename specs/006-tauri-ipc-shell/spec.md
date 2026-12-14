@@ -12,7 +12,7 @@
 
 ### User Story 1 - Selección de Bóveda, Árbol Navegable Reactivo y Gestión de Notas (Priority: P1)
 
-Como usuario organizando mis archivos locales de notas, necesito elegir una carpeta de mi equipo mediante el diálogo nativo del sistema, explorar su árbol de carpetas y notas `.md` para abrir cualquier nota con un clic, y poder crear, renombrar o eliminar notas (con confirmación previa antes de borrar y mensajes comprensibles si ocurre un error), manteniendo el árbol siempre sincronizado incluso ante cambios hechos fuera de la aplicación.
+Como **usuario que organiza sus notas**, quiero elegir una carpeta, navegar su árbol y crear, renombrar o eliminar notas con confirmación y errores claros, para administrar mi bóveda sin salir de la app.
 
 **Why this priority**: Es la puerta de entrada principal a la aplicación; sin abrir una carpeta de bóveda ni navegar o administrar su árbol de notas, el usuario no puede iniciar su flujo de lectura y escritura.
 
@@ -28,7 +28,7 @@ Como usuario organizando mis archivos locales de notas, necesito elegir una carp
 
 ### User Story 2 - Puente Delgado de Escritorio y Cliente de Comunicación Conmutable (Priority: P2)
 
-Como equipo integrando la interfaz liviana con el núcleo nativo de dominio, necesitamos que la capa adaptadora de escritorio exponga los 8 comandos del contrato sobre un estado compartido seguro para concurrencia y retransmita las notificaciones de cambios externos hacia el evento `vault-changed` sin incluir lógica de negocio ni cierres abruptos, mientras `src/services/ipc.ts` ofrece un interruptor limpio para alternar entre modo simulado y modo real sin cambiar ningún componente consumidor.
+Como **desarrollador que integra la interfaz con el núcleo**, quiero un puente Tauri delgado y un cliente IPC conmutable entre mock y real, para probar la UI aislada y conectarla sin tocar los componentes.
 
 **Why this priority**: Materializa la frontera arquitectónica constitucional entre interfaz y núcleo, permitiendo probar los componentes visuales de forma aislada con mocks durante el desarrollo paralelo y conectarlos al motor nativo mediante un único interruptor.
 
@@ -44,7 +44,7 @@ Como equipo integrando la interfaz liviana con el núcleo nativo de dominio, nec
 
 ### User Story 3 - Barra de Búsqueda Global Instantánea con Contexto (Priority: P3)
 
-Como usuario con decenas o cientos de notas en mi bóveda, necesito contar en la barra lateral con un campo de búsqueda global rápido que consulte mis notas con un retardo ligero al escribir y me presente los resultados (`SearchHit`) mostrando título, ruta relativa y fragmento de contexto, permitiéndome abrir la nota deseada con un solo clic.
+Como **usuario con muchas notas**, quiero buscar desde la barra lateral y abrir un resultado con un clic, para llegar a una nota sin recordar en qué carpeta está.
 
 **Why this priority**: Acelera drásticamente el acceso a cualquier nota sin obligar al usuario a recordar en qué subcarpeta la archivó ni desplegar manualmente múltiples niveles del árbol.
 

@@ -1,3 +1,8 @@
+/// <reference types="vite/client" />
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import { isVaultError } from "../types/contracts.ts";
 import type {
   ExternalChangeEvent,
   NoteDocument,
@@ -325,9 +330,46 @@ class MockVaultProvider implements VaultIpcClient {
   }
 }
 
+/** Calls a Tauri command; every rejection is a `VaultError`. */
+async function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    throw isVaultError(error) ? error : makeError("IoError", String(error));
+  }
+}
+
+const tauriProvider: VaultIpcClient = {
+  abrir_boveda: (root_path) => call("abrir_boveda", { root_path }),
+  leer_nota: (path) => call("leer_nota", { path }),
+  guardar_nota: (path, content) => call("guardar_nota", { path, content }),
+  crear_nota: (path, content) => call("crear_nota", { path, content }),
+  eliminar_nota: (path) => call("eliminar_nota", { path }),
+  renombrar_nota: (old_path, new_path) =>
+    call("renombrar_nota", { old_path, new_path }),
+  previsualizar_md: (content) => call("previsualizar_md", { content }),
+  buscar_notas: (query) => call("buscar_notas", { query }),
+  subscribeVaultChanged: (handler) =>
+    listen<ExternalChangeEvent>("vault-changed", (event) => handler(event.payload)),
+};
+
+/**
+ * Transport switch: `VITE_IPC_MODE=tauri` talks to the native core, anything else
+ * uses the mock. Stays on mock until `007` implements `VaultService`.
+ */
+export const IPC_MODE: "tauri" | "mock" =
+  import.meta.env?.VITE_IPC_MODE === "tauri" ? "tauri" : "mock";
+
 const mockProvider = new MockVaultProvider();
 
-export const ipcClient: VaultIpcClient = mockProvider;
+export const ipcClient: VaultIpcClient =
+  IPC_MODE === "tauri" ? tauriProvider : mockProvider;
+
+/** Native folder picker; `null` when the user cancels. */
+export async function seleccionarCarpeta(): Promise<string | null> {
+  if (IPC_MODE === "mock") return "/mock-vault";
+  return open({ directory: true, multiple: false });
+}
 
 export const abrir_boveda = (root_path: string) =>
   ipcClient.abrir_boveda(root_path);

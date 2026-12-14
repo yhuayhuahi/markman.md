@@ -1,7 +1,9 @@
 //! Thin Tauri IPC adapter (`<= 15` effective lines per command, zero business logic).
 
 use std::sync::Mutex;
-use vault_core::domain::VaultError;
+use std::sync::mpsc::Receiver;
+use tauri::{AppHandle, Emitter, Runtime};
+use vault_core::domain::{ExternalChangeEvent, VaultError};
 use vault_core::service::VaultService;
 
 pub const VAULT_CHANGED_EVENT: &str = "vault-changed";
@@ -10,6 +12,17 @@ pub struct AppState(pub Mutex<VaultService>);
 
 fn lock_error() -> VaultError {
     VaultError::IoError("failed to acquire VaultService lock".into())
+}
+
+/// Relays watcher events to the UI. The thread ends when the receiver disconnects,
+/// which happens when another vault is opened.
+pub fn forward_vault_events<R: Runtime>(app: AppHandle<R>, events: Receiver<ExternalChangeEvent>) {
+    std::thread::spawn(move || {
+        for event in events {
+            // Emitting only fails while the app is shutting down.
+            let _ = app.emit(VAULT_CHANGED_EVENT, event);
+        }
+    });
 }
 
 mod commands {
@@ -99,6 +112,7 @@ pub use commands::{
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState(Mutex::new(VaultService::new())))
         .invoke_handler(tauri::generate_handler![
             commands::abrir_boveda,
