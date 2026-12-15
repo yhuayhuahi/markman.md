@@ -275,4 +275,12 @@ mod tests {
         );
         assert_eq!(result, Err(error));
     }
+
+    #[test]
+    fn app_state_delegates_without_panic_when_vault_closed() {
+        let state = super::AppState(std::sync::Mutex::new(vault_core::service::VaultService::new()));
+        let guard = state.0.lock().expect("mutex should not be poisoned");
+        let err = guard.read_note("index.md").expect_err("closed vault must return VaultNotOpen");
+        assert!(matches!(err, VaultError::VaultNotOpen(_)));
+    }
 }

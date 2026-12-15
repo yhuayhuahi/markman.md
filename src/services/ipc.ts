@@ -252,6 +252,20 @@ function buildInitialNotes(): Map<string, MockNoteRecord> {
           "# Roadmap\nPróximos hitos para [[projects/alpha]] con arquitectura limpia. #sdd",
       },
     ],
+    [
+      "templates/reunion.md",
+      {
+        path: "templates/reunion.md",
+        content: "# {{title}}\nFecha: {{date}}\n\n## Participantes\n- \n\n## Acuerdos\n- \n",
+      },
+    ],
+    [
+      "diario/2026-12-15.md",
+      {
+        path: "diario/2026-12-15.md",
+        content: "# 2026-12-15\n\nAvance de la evolución v2.0 en [[index]].\n",
+      },
+    ],
   ]);
 }
 

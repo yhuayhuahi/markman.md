@@ -7,15 +7,23 @@ const DEBOUNCE_MS = 200;
 
 export interface SearchPanelProps {
   ipc: VaultIpcClient;
+  vaultKey?: string | number | null;
   onSelectNote: (path: string) => void;
 }
 
-export function SearchPanel({ ipc, onSelectNote }: SearchPanelProps) {
+export function SearchPanel({ ipc, vaultKey, onSelectNote }: SearchPanelProps) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const nextTicket = useRef(createLatest());
+
+  useEffect(() => {
+    setQuery("");
+    setHits(null);
+    setError(null);
+    setActive(0);
+  }, [vaultKey]);
 
   useEffect(() => {
     // Issued at once so that clearing the field also discards pending answers.
