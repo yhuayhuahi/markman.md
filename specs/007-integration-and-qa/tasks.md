@@ -56,3 +56,8 @@ T003–T005 establecen el servicio base. T006–T008 requieren ese servicio y T0
 - Rust 1.100.1 · `cargo check --workspace --locked` pasó, incluido el adaptador Tauri.
 - Node 26.2.0 · `npm run typecheck`, `npm test` (36 pruebas) y `npm run build` pasaron.
 - El recorrido de escritorio en Windows y la comparación tras 200 mutaciones pasaron. El informe incluye las mediciones de núcleo y escritorio y los límites del protocolo. Quedan pendientes Linux, las acciones de gestión desde la UI y las series de escritorio hasta la primera interacción efectiva. [QA de Windows](./qa-windows.md)
+
+## Aceptación complementaria
+
+- Linux pasó el recorrido completo de escritorio en Ubuntu WSL2 con Xvfb y el binario WebKitGTK. Windows pasó el renombrado de la nota activa y las dos opciones de resolución de conflictos.
+- El borrado de Windows quedó en la confirmación para `borrar-qa.md`. [Informe de aceptación](./qa-acceptance.md)
