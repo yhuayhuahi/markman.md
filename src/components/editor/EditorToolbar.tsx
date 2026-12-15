@@ -1,3 +1,5 @@
+import { GRAPH_TAB_ID, SETTINGS_TAB_ID } from "./specialTabs.ts";
+
 export interface EditorToolbarProps {
   activePath: string | null;
   openTabs?: readonly string[];
@@ -10,9 +12,35 @@ export interface EditorToolbarProps {
 }
 
 function getTabLabel(path: string): string {
+  if (path === SETTINGS_TAB_ID) return "Configuración";
+  if (path === GRAPH_TAB_ID) return "Grafo global";
   const parts = path.split("/").filter(Boolean);
   const file = parts[parts.length - 1] ?? path;
   return file.replace(/\.md$/i, "");
+}
+
+function SpecialTabIcon({ path }: { path: string }) {
+  if (path === SETTINGS_TAB_ID) {
+    return (
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+    );
+  }
+  if (path === GRAPH_TAB_ID) {
+    return (
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="6" cy="6" r="2.5" />
+        <circle cx="18" cy="7" r="2.5" />
+        <circle cx="12" cy="18" r="2.5" />
+        <line x1="8.2" y1="7.2" x2="15.5" y2="7" />
+        <line x1="7.2" y1="8.2" x2="10.8" y2="15.8" />
+        <line x1="16.8" y1="9.2" x2="13.2" y2="15.8" />
+      </svg>
+    );
+  }
+  return null;
 }
 
 export function EditorToolbar({
@@ -61,12 +89,13 @@ export function EditorToolbar({
                 key={tabPath}
                 role="tab"
                 aria-selected={isActive}
-                title={tabPath}
+                title={label}
                 className={`mm-tab${isActive ? " mm-tab--active" : ""}`}
                 onClick={() => {
                   if (!isActive) onSelectTab?.(tabPath);
                 }}
               >
+                <SpecialTabIcon path={tabPath} />
                 <span className="mm-tab-label">{label}</span>
                 {onCloseTab ? (
                   <button

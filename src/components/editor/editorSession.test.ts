@@ -19,8 +19,7 @@ test("US1: 3-mode switching preserves 100% unsaved draftContent in < 50ms and re
   await ipcClient.abrir_boveda("/mock/vault");
   const controller = new EditorSessionController({
     ipc: ipcClient,
-    defaultViewMode: "edit",
-    previewDebounceMs: 120,
+    defaultViewMode: "live",
     saveDebounceMs: 500,
   });
 
@@ -34,9 +33,8 @@ test("US1: 3-mode switching preserves 100% unsaved draftContent in < 50ms and re
 
   const t0 = performance.now();
   controller.setViewMode("preview");
-  controller.setViewMode("split");
-  controller.setViewMode("edit");
-  controller.setViewMode("split");
+  controller.setViewMode("source");
+  controller.setViewMode("live");
   const elapsed = performance.now() - t0;
 
   assert.ok(elapsed < 50, `Mode switch took ${elapsed}ms, expected < 50ms`);
@@ -83,7 +81,7 @@ test("US1: MarkdownPreview renders sanitized HTML with tables, task checkboxes, 
   assert.match(html, /text-align:\s*right/);
 });
 
-test("US2: dual-speed debounce calls previsualizar_md only in split (~120ms) and resets 500ms save on bursts", async () => {
+test("US2: single 500ms autosave calls previsualizar_md 0 times in live/source and resets on bursts", async () => {
   resetMockSession();
   await ipcClient.abrir_boveda("/mock/vault");
 
@@ -102,47 +100,51 @@ test("US2: dual-speed debounce calls previsualizar_md only in split (~120ms) and
     },
   };
 
-  // 1) In "edit" mode: 0 previsualizar_md calls during typing
-  const editCtrl = new EditorSessionController({
+  // 1) In "live" mode: 0 previsualizar_md calls during typing
+  const liveCtrl = new EditorSessionController({
     ipc: spyIpc,
-    defaultViewMode: "edit",
-    previewDebounceMs: 30,
+    defaultViewMode: "live",
     saveDebounceMs: 90,
   });
-  await editCtrl.openNote("index.md");
-  editCtrl.updateDraft("# Edit mode");
+  await liveCtrl.openNote("index.md");
+  liveCtrl.updateDraft("# Live mode");
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(previewCalls, 0);
   assert.equal(saveCalls, 0);
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(saveCalls, 1);
-  assert.equal(editCtrl.getState().saveStatus.kind, "saved");
-  editCtrl.dispose();
+  assert.equal(previewCalls, 0);
+  assert.equal(liveCtrl.getState().saveStatus.kind, "saved");
+  liveCtrl.dispose();
 
-  // 2) In "split" mode: fast preview fires before save, and save resets on bursts
+  // 2) In "source" mode: 0 previsualizar_md calls, save resets on bursts, preview loads on entering "preview"
   previewCalls = 0;
   saveCalls = 0;
-  const splitCtrl = new EditorSessionController({
+  const sourceCtrl = new EditorSessionController({
     ipc: spyIpc,
-    defaultViewMode: "split",
-    previewDebounceMs: 25,
+    defaultViewMode: "source",
     saveDebounceMs: 90,
   });
-  await splitCtrl.openNote("index.md");
-  splitCtrl.updateDraft("# Burst 1");
+  await sourceCtrl.openNote("index.md");
+  sourceCtrl.updateDraft("# Burst 1");
   await new Promise((r) => setTimeout(r, 40));
-  assert.equal(previewCalls, 1);
+  assert.equal(previewCalls, 0);
   assert.equal(saveCalls, 0);
 
   // Typing again before 90ms resets the save timer
-  splitCtrl.updateDraft("# Burst 2");
+  sourceCtrl.updateDraft("# Burst 2");
   await new Promise((r) => setTimeout(r, 55));
   assert.equal(saveCalls, 0);
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(saveCalls, 1);
-  assert.equal(splitCtrl.getState().draftContent, "# Burst 2");
-  assert.equal(splitCtrl.getState().saveStatus.kind, "saved");
-  splitCtrl.dispose();
+  assert.equal(previewCalls, 0);
+  assert.equal(sourceCtrl.getState().draftContent, "# Burst 2");
+  assert.equal(sourceCtrl.getState().saveStatus.kind, "saved");
+
+  sourceCtrl.setViewMode("preview");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(previewCalls, 1);
+  sourceCtrl.dispose();
 });
 
 test("US2: out-of-order async responses never overwrite newer draftContent or report saved prematurely", async () => {
@@ -165,8 +167,7 @@ test("US2: out-of-order async responses never overwrite newer draftContent or re
 
   const ctrl = new EditorSessionController({
     ipc: delayedIpc,
-    defaultViewMode: "split",
-    previewDebounceMs: 1000,
+    defaultViewMode: "live",
     saveDebounceMs: 1000,
   });
   await ctrl.openNote("index.md");
@@ -183,15 +184,19 @@ test("US2: out-of-order async responses never overwrite newer draftContent or re
     content: "# V1",
     html: "<h1>V1</h1>",
     revision: "# V1",
-    properties: {},
-    tags: [],
-    backlinks: [],
-    broken_links: [],
+    properties: { status: "draft" },
+    tags: ["v1"],
+    backlinks: ["other.md"],
+    broken_links: ["missing"],
   });
   await firstSavePromise;
 
   assert.equal(ctrl.getState().draftContent, "# V2 newer");
   assert.equal(ctrl.getState().saveStatus.kind, "dirty");
+  assert.deepEqual(ctrl.getState().note?.tags, ["v1"]);
+  assert.deepEqual(ctrl.getState().note?.backlinks, ["other.md"]);
+  assert.deepEqual(ctrl.getState().note?.broken_links, ["missing"]);
+  assert.equal(ctrl.getState().note?.properties.status, "draft");
   ctrl.dispose();
 });
 
@@ -283,7 +288,6 @@ test("US4: vault-changed Modified auto-reloads when clean and pauses autosave wi
 
   const ctrl = new EditorSessionController({
     ipc: ipcClient,
-    previewDebounceMs: 1000,
     saveDebounceMs: 1000,
   });
   const unsub = await ipcClient.subscribeVaultChanged((e) => {
@@ -403,7 +407,7 @@ test("US4: ExternalConflictBanner renders Modified, Renamed, Deleted and Notice 
   const noop = () => {};
   const modHtml = renderToStaticMarkup(
     createElement(ExternalConflictBanner, {
-      conflict: { kind: "modified", path: "index.md" },
+      conflict: { kind: "modified", source: "watcher", path: "index.md" },
       notice: null,
       onReloadExternal: noop,
       onKeepMine: noop,
@@ -416,7 +420,7 @@ test("US4: ExternalConflictBanner renders Modified, Renamed, Deleted and Notice 
 
   const renHtml = renderToStaticMarkup(
     createElement(ExternalConflictBanner, {
-      conflict: { kind: "renamed", oldPath: "a.md", newPath: "b.md" },
+      conflict: { kind: "renamed", source: "watcher", oldPath: "a.md", newPath: "b.md" },
       notice: null,
       onReloadExternal: noop,
       onKeepMine: noop,
@@ -428,7 +432,7 @@ test("US4: ExternalConflictBanner renders Modified, Renamed, Deleted and Notice 
 
   const delHtml = renderToStaticMarkup(
     createElement(ExternalConflictBanner, {
-      conflict: { kind: "deleted", path: "a.md" },
+      conflict: { kind: "deleted", source: "watcher", path: "a.md" },
       notice: null,
       onReloadExternal: noop,
       onKeepMine: noop,
@@ -445,7 +449,6 @@ test("US1/StrictMode: controller remains functional across mount -> dispose -> a
   await ipcClient.abrir_boveda("/mock/vault");
   const controller = new EditorSessionController({
     ipc: ipcClient,
-    previewDebounceMs: 20,
     saveDebounceMs: 40,
   });
 
@@ -533,12 +536,12 @@ test("FR-002 / FR-012: EditorToolbar renders side expand buttons and tab close; 
 
   const controller = new EditorSessionController({
     ipc: ipcClient,
-    defaultViewMode: "edit",
+    defaultViewMode: "live",
   });
-  assert.equal(controller.getState().viewMode, "edit");
-  controller.setViewMode("split");
-  assert.equal(controller.getState().viewMode, "split");
+  assert.equal(controller.getState().viewMode, "live");
   controller.setViewMode("preview");
   assert.equal(controller.getState().viewMode, "preview");
+  controller.setViewMode("source");
+  assert.equal(controller.getState().viewMode, "source");
   controller.dispose();
 });

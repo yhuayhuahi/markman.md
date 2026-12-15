@@ -5,6 +5,8 @@ export interface EditorStatusBarProps {
   content: string;
   onRetry: () => void;
   onDiscard: () => void;
+  onExportHtml?: () => void;
+  onExportPdf?: () => void;
 }
 
 function countWords(text: string): number {
@@ -18,6 +20,8 @@ export function EditorStatusBar({
   content,
   onRetry,
   onDiscard,
+  onExportHtml,
+  onExportPdf,
 }: EditorStatusBarProps) {
   if (saveStatus.kind === "idle") {
     return null;
@@ -83,6 +87,26 @@ export function EditorStatusBar({
       <span className="mm-status-metrics">
         {words} {words === 1 ? "palabra" : "palabras"} · {chars} car.
       </span>
+
+      {onExportHtml ? (
+        <button
+          type="button"
+          className="mm-status-action"
+          onClick={onExportHtml}
+        >
+          Exportar HTML
+        </button>
+      ) : null}
+
+      {onExportPdf ? (
+        <button
+          type="button"
+          className="mm-status-action"
+          onClick={onExportPdf}
+        >
+          Exportar PDF
+        </button>
+      ) : null}
     </aside>
   );
 }

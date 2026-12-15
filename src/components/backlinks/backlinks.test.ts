@@ -84,5 +84,97 @@ test("FR-012: BacklinksPanel renders topbar with collapse button when onCollapse
 
   assert.match(html, /mm-backlinks-topbar/);
   assert.match(html, /Ocultar panel de relaciones/);
-  assert.match(html, /Relaciones/);
+  assert.match(html, /Backlinks/);
+  assert.match(html, /Outline/);
+  assert.match(html, /Grafo/);
+});
+
+const { extractOutlineHeadings } = await import("./outlineModel.ts");
+const { computeDeterministicGraphLayout, buildAdjacencyLookup } = await import(
+  "./graphLayout.ts"
+);
+const { GraphView } = await import("./GraphView.tsx");
+
+test("US5: extractOutlineHeadings skips YAML frontmatter and fenced code blocks", () => {
+  const md = [
+    "---",
+    "title: Test",
+    "# Not a heading in frontmatter",
+    "---",
+    "# Main Title",
+    "```markdown",
+    "# Heading inside code",
+    "```",
+    "~~~",
+    "## Also inside fence",
+    "~~~",
+    "## Sub Section",
+    "### Detail",
+    "## Sub Section",
+  ].join("\n");
+
+  const headings = extractOutlineHeadings(md);
+  assert.equal(headings.length, 4);
+  assert.deepEqual(
+    headings.map((h) => ({ level: h.level, text: h.text, id: h.id })),
+    [
+      { level: 1, text: "Main Title", id: "main-title" },
+      { level: 2, text: "Sub Section", id: "sub-section" },
+      { level: 3, text: "Detail", id: "detail" },
+      { level: 2, text: "Sub Section", id: "sub-section-2" },
+    ],
+  );
+});
+
+test("US5: BacklinksPanel renders Outline H1-H6 when defaultTab='outline'", () => {
+  const html = renderToStaticMarkup(
+    createElement(BacklinksPanel, {
+      activePath: "index.md",
+      backlinks: [],
+      brokenLinks: [],
+      markdownContent: "# Inicio\n## Detalles",
+      defaultTab: "outline",
+      onSelectNote: () => {},
+    }),
+  );
+  assert.match(html, /data-testid="outline-panel"/);
+  assert.match(html, /mm-outline-level-1/);
+  assert.match(html, /mm-outline-level-2/);
+  assert.match(html, /Inicio/);
+  assert.match(html, /Detalles/);
+});
+
+test("US5: graphLayout computes deterministic coordinates and adjacency for tag highlighting", () => {
+  const nodes = [
+    { id: "index.md", label: "index", kind: "note" as const, degree: 2 },
+    { id: "projects/alpha.md", label: "alpha", kind: "note" as const, degree: 1 },
+    { id: "tag:rust", label: "#rust", kind: "tag" as const, degree: 2 },
+  ];
+  const edges = [
+    { source: "index.md", target: "projects/alpha.md", kind: "wikilink" as const },
+    { source: "index.md", target: "tag:rust", kind: "tag" as const },
+    { source: "projects/alpha.md", target: "tag:rust", kind: "tag" as const },
+  ];
+
+  const layout1 = computeDeterministicGraphLayout(nodes, edges, { centerNodeId: "index.md" });
+  const layout2 = computeDeterministicGraphLayout(nodes, edges, { centerNodeId: "index.md" });
+  assert.deepEqual(layout1.nodes, layout2.nodes);
+  assert.equal(layout1.nodeById.get("index.md")?.x, 320);
+
+  const adj = buildAdjacencyLookup(edges);
+  assert.equal(adj.get("tag:rust")?.has("index.md"), true);
+  assert.equal(adj.get("tag:rust")?.has("projects/alpha.md"), true);
+});
+
+test("US5: GraphView renders local and global containers with tag toggle and zoom controls", () => {
+  const html = renderToStaticMarkup(
+    createElement(GraphView, {
+      mode: "global",
+      onSelectNote: () => {},
+    }),
+  );
+  assert.match(html, /data-testid="graph-view-global"/);
+  assert.match(html, /Etiquetas/);
+  assert.match(html, /Acercar grafo/);
+  assert.match(html, /Restablecer vista/);
 });

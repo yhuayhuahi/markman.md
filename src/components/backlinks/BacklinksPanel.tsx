@@ -1,5 +1,11 @@
+import { useMemo, useState } from "react";
+import type { VaultIpcClient } from "../../services/ipc.ts";
 import { mapBacklinksToDisplay } from "./backlinksModel.ts";
+import { GraphView } from "./GraphView.tsx";
+import { extractOutlineHeadings } from "./outlineModel.ts";
 import "./backlinks.css";
+
+export type RightPanelTab = "backlinks" | "outline" | "graph";
 
 export interface BacklinksPanelProps {
   /** Ruta relativa de la nota activa, o null si no hay nota seleccionada. */
@@ -8,28 +14,45 @@ export interface BacklinksPanelProps {
   backlinks: readonly string[];
   /** Lista de enlaces rotos (`NoteDocument.broken_links`). */
   brokenLinks: readonly string[];
+  /** Contenido Markdown actual (borrador en vivo) para extraer Outline H1–H6. */
+  markdownContent?: string;
   /** Callback al hacer clic sobre un backlink entrante para abrir esa nota. */
   onSelectNote: (targetPath: string) => void;
+  /** Callback al hacer clic sobre un encabezado en la pestaña Outline. */
+  onSelectHeading?: (headingText: string, line: number) => void;
   /** Callback opcional al hacer clic sobre un enlace roto en el panel. */
   onBrokenLinkClick?: (target: string) => void;
   /** Callback opcional para contraer este panel lateral desde su cabecera superior. */
   onCollapse?: () => void;
+  /** Pestaña inicial del panel derecho (default: "backlinks"). */
+  defaultTab?: RightPanelTab;
+  /** Cliente IPC opcional para GraphView local. */
+  ipc?: VaultIpcClient;
 }
 
 export function BacklinksPanel({
   activePath,
   backlinks,
   brokenLinks,
+  markdownContent = "",
   onSelectNote,
+  onSelectHeading,
   onBrokenLinkClick,
   onCollapse,
+  defaultTab = "backlinks",
+  ipc,
 }: BacklinksPanelProps) {
+  const [activeTab, setActiveTab] = useState<RightPanelTab>(defaultTab);
   const incomingItems = activePath !== null ? mapBacklinksToDisplay(backlinks) : [];
+  const outlineItems = useMemo(
+    () => (activePath !== null ? extractOutlineHeadings(markdownContent) : []),
+    [activePath, markdownContent],
+  );
 
   return (
     <aside className="mm-backlinks-panel" aria-label="Panel de relaciones">
       <header className="mm-backlinks-topbar">
-        <div className="mm-backlinks-topbar-tools">
+        <div className="mm-backlinks-topbar-tools" style={{ flex: 1, minWidth: 0 }}>
           {onCollapse ? (
             <button
               type="button"
@@ -44,15 +67,44 @@ export function BacklinksPanel({
               </svg>
             </button>
           ) : null}
-          <span className="mm-backlinks-topbar-label">Relaciones</span>
+
+          <div className="mm-right-tabs" role="tablist" aria-label="Vistas del panel derecho">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "backlinks"}
+              className={`mm-right-tab-btn${activeTab === "backlinks" ? " mm-right-tab-btn--active" : ""}`}
+              onClick={() => setActiveTab("backlinks")}
+            >
+              Backlinks
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "outline"}
+              className={`mm-right-tab-btn${activeTab === "outline" ? " mm-right-tab-btn--active" : ""}`}
+              onClick={() => setActiveTab("outline")}
+            >
+              Outline
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "graph"}
+              className={`mm-right-tab-btn${activeTab === "graph" ? " mm-right-tab-btn--active" : ""}`}
+              onClick={() => setActiveTab("graph")}
+            >
+              Grafo
+            </button>
+          </div>
         </div>
       </header>
 
       {activePath === null ? (
         <div className="mm-backlinks-empty-global" data-testid="backlinks-empty-global">
-          <p>Selecciona una nota para explorar sus backlinks y enlaces rotos.</p>
+          <p>Selecciona una nota para explorar sus backlinks, esquema y grafo local.</p>
         </div>
-      ) : (
+      ) : activeTab === "backlinks" ? (
         <div className="mm-backlinks-body">
           <section className="mm-backlinks-section" aria-label="Backlinks entrantes">
             <header className="mm-backlinks-header">
@@ -106,7 +158,6 @@ export function BacklinksPanel({
                     <button
                       type="button"
                       className="mm-broken-item-btn"
-                      data-broken-target={target}
                       onClick={() => onBrokenLinkClick?.(target)}
                     >
                       <span>[[{target}]]</span>
@@ -117,6 +168,38 @@ export function BacklinksPanel({
               </ul>
             )}
           </section>
+        </div>
+      ) : activeTab === "outline" ? (
+        <div className="mm-backlinks-body" data-testid="outline-panel">
+          {outlineItems.length === 0 ? (
+            <p className="mm-backlinks-section-empty">
+              Esta nota no contiene encabezados.
+            </p>
+          ) : (
+            <ul className="mm-outline-list" aria-label="Esquema de encabezados">
+              {outlineItems.map((heading) => (
+                <li key={heading.id}>
+                  <button
+                    type="button"
+                    className={`mm-outline-item-btn mm-outline-level-${heading.level}`}
+                    title={`Línea ${heading.line}: ${heading.text}`}
+                    onClick={() => onSelectHeading?.(heading.text, heading.line)}
+                  >
+                    {heading.text}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <div className="mm-backlinks-body" style={{ padding: "8px" }}>
+          <GraphView
+            mode="local"
+            centerPath={activePath}
+            onSelectNote={onSelectNote}
+            ipc={ipc}
+          />
         </div>
       )}
     </aside>

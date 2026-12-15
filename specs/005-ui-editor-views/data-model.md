@@ -1,108 +1,147 @@
-# Data Model: Vistas de Edición/Lectura, Auto-Guardado y Panel de Enlaces (`005-ui-editor-views`)
+# Data Model: `005-ui-editor-views` (v2.0)
 
-**Feature**: `005-ui-editor-views` | **Date**: 2026-12-13 | **Spec**: [spec.md](./spec.md)
+**Feature**: `005-ui-editor-views` | **Date**: 2026-12-15
 
-Todos los tipos de dominio compartidos (`NoteDocument`, `ExternalChangeEvent`, `VaultError`, `isVaultError`) se importan directamente desde `src/types/contracts.ts` sin redefinirlos ni alterarlos. Este documento modela únicamente el estado local efímero de la interfaz dentro de `src/components/editor/` y `src/components/backlinks/`.
+Todo el estado definido aquí es **estado visual efímero en memoria de la nota activa y controles de interfaz**. Ninguna entidad reemplaza ni duplica el dominio de `crates/vault_core/src/domain.rs` (`src/types/contracts.ts`), ni mantiene caché global de HTML de la bóveda (Principio V).
 
-## 1. Entidades de Estado Local (`src/components/editor/`)
+---
 
-### 1.1 `EditorViewMode`
-Modo de presentación activo del editor (`FR-002`, `FR-003`):
-- `"edit"` — Modo Edición (solo `<textarea>` Markdown puro; canal rápido `previsualizar_md` desactivado).
-- `"preview"` — Modo Lectura (solo visor HTML sanitizado).
-- `"split"` — Modo Vista Dividida (editor y visor HTML lado a lado; canal rápido de 120 ms activo). **Valor por defecto al iniciar sesión.**
+## 1. Tipos de Vista y Pestañas Especiales
 
-### 1.2 `SaveStatus`
-Estado observable del indicador discreto ubicado en la esquina inferior derecha (`FR-007`):
+### `EditorViewMode`
+```ts
+export type EditorViewMode = "live" | "preview" | "source";
+```
+- Orden de rotación del botón flotante (`FR-002`): `"live"` → `"preview"` → `"source"` → `"live"`.
+- Valor inicial predeterminado: `"live"` (*Modo Live Preview*).
 
-| Variante (`kind`) | Campos adicionales | Significado |
-|-------------------|--------------------|-------------|
-| `"idle"` | *(ninguno)* | Únicamente cuando no hay nota abierta (`activePath === null`) o durante la carga inicial (`EditorStatusBar` oculto/neutro). |
-| `"dirty"` | *(ninguno)* | Existen cambios locales pendientes de persistir (`draftContent !== lastSavedContent`). |
-| `"saving"` | *(ninguno)* | Llamada `guardar_nota` o `crear_nota` en vuelo. |
-| `"saved"` | `savedAt: number` | Contenido sincronizado con disco (`editVersion === savedVersion`), tanto tras completar `leer_nota` inicial como tras `guardar_nota` / `crear_nota`. |
-| `"error"` | `error: VaultError`, `failedAction: "load" \| "save" \| "recreate"` | Fallo controlado; conserva el borrador y expone reintento. |
+### `SpecialTabId`
+```ts
+export const SETTINGS_TAB_ID = "__settings__" as const;
+export const GRAPH_TAB_ID = "__graph__" as const;
+export type SpecialTabId = typeof SETTINGS_TAB_ID | typeof GRAPH_TAB_ID;
+```
+- `isSpecialTab(path: string | null): path is SpecialTabId` distingue pestañas de interfaz (`__settings__`, `__graph__`) de rutas de notas `.md`.
+- Cuando `notePath` corresponde a un `SpecialTabId`, `editorSession` no invoca `leer_nota` ni retiene `NoteDocument` previo en memoria sin hacer *flush* (`FR-008`).
 
-### 1.3 `ExternalConflict`
-Conflicto activo producido por un `ExternalChangeEvent` sobre la nota abierta cuando existían cambios locales sin guardar (`FR-011`). Mientras `conflict !== null`, el auto-guardado de 500 ms permanece pausado:
+### `RightPanelTab`
+```ts
+export type RightPanelTab = "backlinks" | "outline" | "graph";
+```
+- Pestaña activa del panel derecho (`BacklinksPanel.tsx`):
+  - `"backlinks"`: backlinks entrantes + enlaces rotos.
+  - `"outline"`: árbol plano/indentado de encabezados `H1`–`H6` de la nota activa.
+  - `"graph"`: grafo local (`obtener_grafo({ center_path: activePath, depth: 1, include_tags })`).
 
-| Variante (`kind`) | Campos | Acciones ofrecidas en el banner no intrusivo |
-|-------------------|--------|----------------------------------------------|
-| `"modified"` | `path: string` | **Recargar versión externa** (`leer_nota(path)`) \| **Conservar mis cambios** (`guardar_nota(path, draft)`) |
-| `"renamed"` | `oldPath: string`, `newPath: string` | **Guardar en nueva ruta** (`guardar_nota(newPath, draft)`) \| **Recargar versión externa** (`leer_nota(newPath)`) |
-| `"deleted"` | `path: string` | **Recrear nota** (`crear_nota(path, draft)`) \| **Descartar y cerrar** (limpia sesión) |
+---
 
-### 1.4 `ExternalNotice`
-Aviso informativo discreto (no bloqueante, cerrable) para eventos que no requieren resolución de conflicto:
+## 2. Sesión de Edición (`EditorSessionState`)
 
-| Variante (`kind`) | Campos | Cuándo se muestra |
-|-------------------|--------|-------------------|
-| `"deleted_clean"` | `path: string` | La nota abierta sin cambios locales fue eliminada externamente (`Deleted`). |
-| `"broken_link"` | `target: string` | El usuario hizo clic en un `[[wikilink]]` roto (cuando el contenedor padre no intercepta con otra UI). |
+```ts
+export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "error";
 
-### 1.5 `EditorSessionState`
-Estado completo de la sesión del editor para la nota activa:
+export type ExternalConflict =
+  | { kind: "Modified"; path: string; source: "watcher" | "optimistic" }
+  | { kind: "Renamed"; oldPath: string; newPath: string }
+  | { kind: "Deleted"; path: string };
 
-| Campo | Tipo | Regla / Invariante |
-|-------|------|--------------------|
-| `activePath` | `string \| null` | Ruta relativa de la nota abierta (`null` en estado vacío). |
-| `note` | `NoteDocument \| null` | Último `NoteDocument` confirmado desde `leer_nota`, `guardar_nota` o `crear_nota`. |
-| `draftContent` | `string` | Texto Markdown actualmente en el `<textarea>` (fuente de verdad mientras edita). |
-| `lastSavedContent` | `string` | Último contenido confirmado en almacenamiento (`isDirty := draftContent !== lastSavedContent`). |
-| `previewHtml` | `string` | Último HTML sanitizado vigente para el visor de lectura/vista dividida. |
-| `viewMode` | `EditorViewMode` | `"split"` por defecto; cambiar de modo jamás altera `draftContent`. |
-| `editVersion` | `number` | Entero monotónico incrementado en cada edición local del usuario. |
-| `savedVersion` | `number` | Último `editVersion` confirmado por `guardar_nota` / `crear_nota` / `leer_nota`. |
-| `previewVersion` | `number` | Último `editVersion` reflejado en `previewHtml`. |
-| `sessionEpoch` | `number` | Entero incrementado cada vez que cambia la nota abierta o se cierra; invalida respuestas en vuelo de notas previas. |
-| `saveStatus` | `SaveStatus` | Reflejado en el indicador inferior derecho. |
-| `conflict` | `ExternalConflict \| null` | Si es distinto de `null`, pausa el auto-guardado automático. |
-| `notice` | `ExternalNotice \| null` | Aviso discreto descartable. |
-| `pendingSection` | `string \| null` | Sección `#seccion` pendiente de scroll tras cargar o mostrar la vista HTML. |
-| `isLoading` | `boolean` | `true` durante `leer_nota` inicial o cambio de nota. |
+export interface EditorSessionState {
+  activePath: string | null;
+  viewMode: EditorViewMode;
+  document: NoteDocument | null;
+  draft: string;
+  savedContent: string;
+  revision: string;
+  previewHtml: string;
+  previewVersion: number;
+  editVersion: number;
+  dirty: boolean;
+  loading: boolean;
+  saveStatus: SaveStatus;
+  error: VaultError | null;
+  conflict: ExternalConflict | null;
+  notice: string | null;
+  targetSection: string | null;
+}
+```
 
-## 2. Entidades de Estado Local (`src/components/backlinks/`)
+### Invariantes y Transiciones Clave
 
-### 2.1 `BacklinksPanelData`
-Proyección de solo lectura derivada de la nota activa (`FR-009`):
+| Transición | Disparador | Regla / Invariante |
+|------------|-----------|-------------------|
+| `edit(nextDraft)` | Escritura en CodeMirror 6 (`live` o `source`) | Incrementa `editVersion`, marca `dirty = nextDraft !== savedContent`, reinicia temporizador único de `500 ms` para `guardar_nota`; **nunca** dispara `previsualizar_md` (`SC-001`). Si hay `conflict` activo, no agenda auto-guardado. |
+| `autosave` | Expiración de `500 ms` sin nuevas teclas | Invoca `guardar_nota(activePath, draft, revision)` capturando `sentVersion = editVersion` y `epoch`. Si al volver `epoch` cambió, se descarta. Si `sentVersion === editVersion`, marca `saved`, actualiza `document`, `revision`, `savedContent`, `previewHtml` y `previewVersion`. Si el usuario tecleó mientras se guardaba (`editVersion > sentVersion`), actualiza `revision` y `document` (backlinks/tags/properties) **sin sobrescribir `draft`** y mantiene `dirty = true`. |
+| `Conflict` al guardar | `guardar_nota` lanza `VaultError { code: "Conflict" }` | Cancela auto-guardado pendiente, establece `conflict = { kind: "Modified", path: activePath, source: "optimistic" }`, `saveStatus = "dirty"`, `error = null`. |
+| `setViewMode("preview")` | Clic en botón flotante hacia *Lectura* | Si `previewVersion !== editVersion` (o `dirty === true`), invoca `previsualizar_md(draft)` inmediatamente con guarda `(epoch, editVersion)` y actualiza `previewHtml` al resolver (`FR-003`). |
+| `setViewMode("live" \| "source")` | Clic en botón flotante hacia CodeMirror | Cambia `viewMode` inmediatamente (`< 50 ms`) preservando `draft` intacto (`SC-003`). |
+| `resolveConflict("reload")` | Botón **Recargar versión externa** | Invoca `leer_nota(targetPath)`, reemplaza `draft`, `savedContent`, `revision`, `document`, `previewHtml`, limpia `conflict` y `dirty = false`. |
+| `resolveConflict("keep")` | Botón **Conservar mis cambios** | Para `Modified`/`Renamed`: consulta `latest = await leer_nota(targetPath)` para obtener `latest.revision` y ejecuta `guardar_nota(targetPath, draft, latest.revision)`. Para `Deleted`: ejecuta `crear_nota(path, draft)`. Limpia `conflict` al confirmar. |
+| `flushSave()` | Cambio/cierre de pestaña o navegación (`FR-008`) | Si `!dirty` retorna `true`; si hay `conflict` retorna `false`; cancela debounce y ejecuta `guardar_nota(activePath, draft, revision)`. Si falla (incluyendo `Conflict`), retorna `false` cancelando la navegación pendiente. |
 
-| Campo | Tipo | Regla |
-|-------|------|-------|
-| `activePath` | `string \| null` | Si es `null`, el panel muestra estado vacío orientador (`US1` escenario 3). |
-| `backlinks` | `readonly string[]` | Rutas relativas de notas que enlazan hacia `activePath`; cada entrada es clicable. |
-| `brokenLinks` | `readonly string[]` | Destinos no resueltos detectados en `activePath`; diferenciados visualmente de backlinks. |
+---
 
-### 2.2 `BacklinkDisplayItem`
-Modelo derivado para renderizar cada fila del panel con estética Obsidian:
-- `path: string` — Ruta relativa completa (usada al navegar y como tooltip).
-- `title: string` — Nombre base legible sin extensión `.md`.
-- `folder: string` — Prefijo de subcarpeta (vacío si está en raíz), mostrado en tono secundario.
+## 3. Lector de Propiedades (`PropertyDisplayItem`)
 
-## 3. Transiciones de Estado Clave
+Derivado directamente de `NoteDocument.properties: Record<string, PropertyValue>` y `NoteDocument.tags: string[]`:
+```ts
+export interface PropertyDisplayItem {
+  key: string;
+  value: PropertyValue;
+  kind: "string" | "number" | "boolean" | "list";
+}
+```
+- Si `Object.keys(properties).length === 0 && tags.length === 0`, `PropertiesHeader` no ocupa altura innecesaria (o queda oculto).
+- Cada tag en `NoteDocument.tags` se presenta como chip clickeable `#<tag>` que emite `onSelectTag?.(tag)`.
 
-### 3.1 Edición y Doble Debounce (`FR-005`, `FR-006`, `FR-007`)
-1. Usuario teclea → `draftContent = next`, `editVersion += 1`, `saveStatus = { kind: "dirty" }`.
-2. Si `viewMode === "split"` → reinicia temporizador de **120 ms** → invoca `previsualizar_md(draft)` capturando `(epoch, ver)`. Al volver, solo aplica `previewHtml` si `epoch === sessionEpoch && ver >= previewVersion`.
-3. Si `viewMode === "edit"` → **no** programa `previsualizar_md`. Al cambiar luego a `"preview"` o `"split"`, si `previewVersion < editVersion`, invoca `previsualizar_md(draft)` de inmediato.
-4. Si `conflict === null` → reinicia temporizador de **500 ms** → al dispararse, pasa `saveStatus = { kind: "saving" }` e invoca `guardar_nota(activePath, draft)` capturando `(epoch, ver)`.
-   - Éxito con `epoch === sessionEpoch`: actualiza `note.backlinks`, `note.broken_links`, `lastSavedContent` (si `ver >= savedVersion`), `savedVersion = ver`. Si `ver === editVersion`, `saveStatus = { kind: "saved", savedAt }` y sincroniza `previewHtml` si `ver > previewVersion`. Si el usuario siguió escribiendo (`ver < editVersion`), mantiene `saveStatus = { kind: "dirty" }` sin tocar `draftContent`.
-   - Error `VaultError` con `epoch === sessionEpoch`: `saveStatus = { kind: "error", error, failedAction: "save" }`, conservando intacto `draftContent`.
+---
 
-### 3.2 Cambio de Nota con Borrador Pendiente (`FR-008`)
-1. Llega solicitud de cambiar a `nextPath` (por clic interno en `a.wikilink`, clic en `BacklinksPanel` o cambio de prop `notePath` desde el contenedor padre).
-2. Si `isDirty && conflict === null`:
-   - Cancela temporizadores activos y ejecuta `guardar_nota(activePath, draftContent)`.
-   - Si **éxito** → en clic interno de `wikilink` emite `onNavigate(nextPath, section)`; en cambio por prop `notePath` procede a cargar `nextPath` incrementando `sessionEpoch`.
-   - Si **`VaultError`** → **cancela la navegación** (no emite `onNavigate` en clics internos; en cambio por prop `notePath` invoca `onActivePathChange(activePath)` para resincronizar al padre), mantiene `activePath` y `draftContent`, y fija `saveStatus = { kind: "error", error, failedAction: "save" }` (con opciones **Reintentar guardado** o **Descartar cambios**).
+## 4. Outline de Encabezados (`OutlineHeadingItem`)
 
-### 3.3 Eventos `vault-changed` (`FR-011`)
+Extraído en `src/components/backlinks/outlineModel.ts` desde el Markdown vigente (`draft` o `document.content`), omitiendo bloques cercados (`` ``` `` y `~~~`) y frontmatter YAML (`---`):
+```ts
+export interface OutlineHeadingItem {
+  id: string;        // clave única estable (p. ej. `${line}:${normalizedText}`)
+  level: 1 | 2 | 3 | 4 | 5 | 6;
+  text: string;      // texto limpio del encabezado sin marcadores `#` ni cierres `#`
+  line: number;      // número de línea 1-indexed en el documento Markdown
+}
+```
+- Al hacer clic en un ítem del Outline:
+  - En *Modo Lectura*, desplaza suavemente al encabezado `<h1>`–`<h6>` cuyo texto normalizado coincida (`wikilinkDom.ts`).
+  - En *Modo Live Preview* o *Fuente*, desplaza CodeMirror 6 a la línea `line` (`EditorView.scrollIntoView`).
 
-| Evento | Estado local | Transición |
-|--------|--------------|------------|
-| `Modified(p)` donde `p === activePath`, o `Created(p)` donde `p === activePath`, o `Renamed(old, next)` donde `old !== activePath && next === activePath` | Limpia (`!isDirty`) | Recarga silenciosa con `leer_nota(activePath)`. |
-| `Modified(p)` donde `p === activePath`, o `Created(p)` donde `p === activePath`, o `Renamed(old, next)` donde `old !== activePath && next === activePath` | Sucia (`isDirty`) | Cancela debounce de guardado; `conflict = { kind: "modified", path: activePath }`. |
-| `Renamed(old, next)` donde `old === activePath` | Limpia (`!isDirty`) | Actualiza `activePath = next`, emite `onActivePathChange(next)` y recarga `leer_nota(next)`. |
-| `Renamed(old, next)` donde `old === activePath` | Sucia (`isDirty`) | Cancela debounce; actualiza `activePath = next`, emite `onActivePathChange(next)` y fija `conflict = { kind: "renamed", oldPath: old, newPath: next }`. |
-| `Deleted(p)` donde `p === activePath` | Limpia (`!isDirty`) | Limpia `activePath`/`note`/`draftContent`, emite `onNoteClosed(p)` y `onDocumentChange(null)`, y muestra `notice = { kind: "deleted_clean", path: p }`. |
-| `Deleted(p)` donde `p === activePath` | Sucia (`isDirty`) | Cancela debounce; conserva `draftContent` y fija `conflict = { kind: "deleted", path: p }` (**Recrear nota** usa `crear_nota(p, draftContent)`; **Descartar y cerrar** limpia sesión y emite `onNoteClosed(p)` y `onDocumentChange(null)`). |
-| Cualquier otro evento que no afecte a `activePath` (`p !== activePath`, o `Renamed` con `old !== activePath && next !== activePath`) | Cualquiera | No interrumpe la edición; si `activePath !== null`, refresca en segundo plano únicamente `note.backlinks` y `note.broken_links` vía `leer_nota(activePath)`. |
+---
+
+## 5. Grafo Interactivo (`GraphLayoutState`)
+
+Alimentado por `VaultGraphSnapshot` (`nodes: GraphNode[]`, `edges: GraphEdge[]`) desde `obtener_grafo(query)`:
+```ts
+export interface PositionedGraphNode extends GraphNode {
+  x: number;
+  y: number;
+  radius: number;
+}
+
+export interface GraphInteractionState {
+  includeTags: boolean;
+  highlightedTagId: string | null; // nodo `tag` seleccionado para resaltar vecinos
+  zoom: number;                    // [0.35, 3.0]
+  panX: number;
+  panY: number;
+}
+```
+- Clic en nodo `kind === "note"` → emite `onSelectNote(node.id)`.
+- Clic en nodo `kind === "tag"` → alterna `highlightedTagId` (`node.id` / `null`) resaltando visualmente el nodo `tag` y sus nodos `note` adyacentes (Clarificación Q4, sin acciones secundarias extra).
+
+---
+
+## 6. Configuración y Temas en Vivo (`SettingsTabState`)
+
+Alimentado por `leer_config()` (`VaultConfig`) y `listar_temas()` (`ThemeDefinition[]`):
+- Campos editables en `SettingsTab.tsx`:
+  - `font_family: string`
+  - `font_size: number` (validado en rango ergonómico `12..24` px)
+  - `theme_id: string` (selector sobre la lista devuelta por `listar_temas()`, incluyendo prediseñados y `.markman/themes/*.json`)
+  - `daily_notes_folder: string`
+  - `templates_folder: string`
+- `applyThemeAndConfig(config: VaultConfig, theme?: ThemeDefinition)` aplica los tokens `--mm-*`, `--mm-font-family` y `--mm-font-size` sobre `document.documentElement.style` inmediatamente, y `guardar_config(nextConfig)` persiste en `.markman/config.json` vía IPC.

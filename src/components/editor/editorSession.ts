@@ -5,8 +5,9 @@ import {
   type VaultError,
 } from "../../types/contracts.ts";
 import type { VaultIpcClient } from "../../services/ipc.ts";
+import { isSpecialTab } from "./specialTabs.ts";
 
-export type EditorViewMode = "edit" | "preview" | "split";
+export type EditorViewMode = "live" | "preview" | "source";
 
 export type SaveStatus =
   | { kind: "idle" }
@@ -16,9 +17,9 @@ export type SaveStatus =
   | { kind: "error"; error: VaultError; failedAction: "load" | "save" | "recreate" };
 
 export type ExternalConflict =
-  | { kind: "modified"; path: string }
-  | { kind: "renamed"; oldPath: string; newPath: string }
-  | { kind: "deleted"; path: string };
+  | { kind: "modified"; source: "watcher" | "optimistic"; path: string }
+  | { kind: "renamed"; source: "watcher"; oldPath: string; newPath: string }
+  | { kind: "deleted"; source: "watcher"; path: string };
 
 export type ExternalNotice =
   | { kind: "deleted_clean"; path: string }
@@ -27,23 +28,31 @@ export type ExternalNotice =
 export interface EditorSessionState {
   activePath: string | null;
   note: NoteDocument | null;
+  document: NoteDocument | null;
   draftContent: string;
+  draft: string;
   lastSavedContent: string;
+  savedContent: string;
+  revision: string | null;
   previewHtml: string;
   viewMode: EditorViewMode;
   editVersion: number;
   savedVersion: number;
   previewVersion: number;
   sessionEpoch: number;
+  dirty: boolean;
+  loading: boolean;
+  isLoading: boolean;
   saveStatus: SaveStatus;
   conflict: ExternalConflict | null;
   notice: ExternalNotice | null;
   pendingSection: string | null;
-  isLoading: boolean;
+  targetSection: string | null;
 }
 
 export interface EditorSessionCallbacks {
   onDocumentChange?: (doc: NoteDocument | null) => void;
+  onDraftChange?: (draft: string, activePath: string | null) => void;
   onActivePathChange?: (newPath: string) => void;
   onNoteClosed?: (closedPath: string) => void;
 }
@@ -51,13 +60,11 @@ export interface EditorSessionCallbacks {
 export interface EditorSessionOptions {
   ipc: VaultIpcClient;
   defaultViewMode?: EditorViewMode;
-  previewDebounceMs?: number;
   saveDebounceMs?: number;
   now?: () => number;
   callbacks?: EditorSessionCallbacks;
 }
 
-export const DEFAULT_PREVIEW_DEBOUNCE_MS = 120;
 export const DEFAULT_SAVE_DEBOUNCE_MS = 500;
 
 function toVaultError(err: unknown): VaultError {
@@ -70,42 +77,62 @@ function toVaultError(err: unknown): VaultError {
   };
 }
 
-export function createInitialSessionState(
-  defaultViewMode: EditorViewMode = "split",
-): EditorSessionState {
+function withSyncedAliases(state: EditorSessionState): EditorSessionState {
+  const dirty = state.draftContent !== state.lastSavedContent;
   return {
+    ...state,
+    document: state.note,
+    draft: state.draftContent,
+    savedContent: state.lastSavedContent,
+    revision: state.note?.revision ?? null,
+    dirty,
+    loading: state.isLoading,
+    targetSection: state.pendingSection,
+  };
+}
+
+export function createInitialSessionState(
+  defaultViewMode: EditorViewMode = "live",
+): EditorSessionState {
+  return withSyncedAliases({
     activePath: null,
     note: null,
+    document: null,
     draftContent: "",
+    draft: "",
     lastSavedContent: "",
+    savedContent: "",
+    revision: null,
     previewHtml: "",
     viewMode: defaultViewMode,
     editVersion: 0,
     savedVersion: 0,
     previewVersion: 0,
     sessionEpoch: 0,
+    dirty: false,
+    loading: false,
+    isLoading: false,
     saveStatus: { kind: "idle" },
     conflict: null,
     notice: null,
     pendingSection: null,
-    isLoading: false,
-  };
+    targetSection: null,
+  });
 }
 
 /**
- * Pure session state machine and timer coordinator for the active note editor.
- * Encapsulates dual-speed debounce (preview + autosave), stale-response guards,
- * FR-008 outgoing-note flush, and ExternalChangeEvent handling.
+ * Pure session state machine and timer coordinator for the active note editor (v2.0).
+ * Encapsulates single-speed 500ms autosave with `expected_revision`, on-demand
+ * `previsualizar_md` when entering `"preview"`, stale-response guards,
+ * FR-008 outgoing-note flush, SpecialTabId bypass, and conflict handling.
  */
 export class EditorSessionController {
   private state: EditorSessionState;
   private readonly ipc: VaultIpcClient;
-  private readonly previewDebounceMs: number;
   private readonly saveDebounceMs: number;
   private readonly now: () => number;
   private callbacks: EditorSessionCallbacks;
   private listeners = new Set<(state: EditorSessionState) => void>();
-  private previewTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
   private reloadRequest = 0;
@@ -113,11 +140,10 @@ export class EditorSessionController {
 
   constructor(options: EditorSessionOptions) {
     this.ipc = options.ipc;
-    this.previewDebounceMs = options.previewDebounceMs ?? DEFAULT_PREVIEW_DEBOUNCE_MS;
     this.saveDebounceMs = options.saveDebounceMs ?? DEFAULT_SAVE_DEBOUNCE_MS;
     this.now = options.now ?? (() => Date.now());
     this.callbacks = options.callbacks ?? {};
-    this.state = createInitialSessionState(options.defaultViewMode ?? "split");
+    this.state = createInitialSessionState(options.defaultViewMode ?? "live");
   }
 
   getState(): EditorSessionState {
@@ -145,7 +171,7 @@ export class EditorSessionController {
 
   dispose(): void {
     this.disposed = true;
-    this.clearTimers();
+    this.clearSaveTimer();
     this.listeners.clear();
   }
 
@@ -157,19 +183,8 @@ export class EditorSessionController {
   }
 
   private setState(patch: Partial<EditorSessionState>): void {
-    this.state = { ...this.state, ...patch };
+    this.state = withSyncedAliases({ ...this.state, ...patch });
     this.emit();
-  }
-
-  private clearTimers(): void {
-    if (this.previewTimer !== null) {
-      clearTimeout(this.previewTimer);
-      this.previewTimer = null;
-    }
-    if (this.saveTimer !== null) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-    }
   }
 
   private clearSaveTimer(): void {
@@ -182,7 +197,7 @@ export class EditorSessionController {
   /**
    * Opens or switches to `nextPath`. If the current note has unsaved changes
    * (and no blocking conflict), flushes `guardar_nota` first per FR-008.
-   * Returns `true` if navigation/load proceeded, `false` if aborted by VaultError.
+   * Special tabs (`__settings__`, `__graph__`) bypass `leer_nota`.
    */
   async openNote(nextPath: string | null, section: string | null = null): Promise<boolean> {
     if (nextPath === this.state.activePath) {
@@ -192,7 +207,7 @@ export class EditorSessionController {
       return true;
     }
 
-    if (this.state.activePath !== null) {
+    if (this.state.activePath !== null && !isSpecialTab(this.state.activePath)) {
       const currentPath = this.state.activePath;
       const flushed = await this.flushBeforeNavigate();
       if (!flushed) {
@@ -201,12 +216,12 @@ export class EditorSessionController {
       }
     }
 
-    this.clearTimers();
+    this.clearSaveTimer();
     const nextEpoch = this.state.sessionEpoch + 1;
 
-    if (nextPath === null) {
+    if (nextPath === null || isSpecialTab(nextPath)) {
       this.setState({
-        activePath: null,
+        activePath: nextPath,
         note: null,
         draftContent: "",
         lastSavedContent: "",
@@ -217,6 +232,7 @@ export class EditorSessionController {
         sessionEpoch: nextEpoch,
         saveStatus: { kind: "idle" },
         conflict: null,
+        notice: null,
         pendingSection: null,
         isLoading: false,
       });
@@ -281,7 +297,7 @@ export class EditorSessionController {
    * (FR-008). Returns `true` when safe to navigate, `false` if save failed.
    */
   async flushBeforeNavigate(): Promise<boolean> {
-    if (this.state.activePath === null) return true;
+    if (this.state.activePath === null || isSpecialTab(this.state.activePath)) return true;
     if (this.state.conflict !== null) return false;
     if (!this.isDirty() && this.pendingSave === null) return true;
     return this.flushSave();
@@ -289,22 +305,32 @@ export class EditorSessionController {
 
   setViewMode(mode: EditorViewMode): void {
     if (this.state.viewMode === mode) return;
-    const prevMode = this.state.viewMode;
     this.setState({ viewMode: mode });
 
-    // FR-003: ensure HTML preview is up-to-date when entering preview or split from edit.
+    // FR-003: invoke `previsualizar_md` only when entering "preview" with unrendered edits.
     if (
-      prevMode === "edit" &&
-      (mode === "preview" || mode === "split") &&
+      mode === "preview" &&
       this.state.activePath !== null &&
+      !isSpecialTab(this.state.activePath) &&
       this.state.previewVersion < this.state.editVersion
     ) {
       void this.refreshPreviewNow();
     }
   }
 
+  cycleViewMode(): EditorViewMode {
+    const next: EditorViewMode =
+      this.state.viewMode === "live"
+        ? "preview"
+        : this.state.viewMode === "preview"
+          ? "source"
+          : "live";
+    this.setViewMode(next);
+    return next;
+  }
+
   updateDraft(nextContent: string): void {
-    if (this.state.activePath === null) return;
+    if (this.state.activePath === null || isSpecialTab(this.state.activePath)) return;
     if (nextContent === this.state.draftContent) return;
 
     const nextVer = this.state.editVersion + 1;
@@ -315,26 +341,13 @@ export class EditorSessionController {
       editVersion: nextVer,
       saveStatus: isNowDirty ? { kind: "dirty" } : { kind: "saved", savedAt: this.now() },
     });
-
-    if (this.state.viewMode === "split") {
-      this.schedulePreview();
-    }
+    this.callbacks.onDraftChange?.(nextContent, this.state.activePath);
 
     if (this.state.conflict === null && isNowDirty) {
       this.scheduleSave();
     } else if (!isNowDirty) {
       this.clearSaveTimer();
     }
-  }
-
-  private schedulePreview(): void {
-    if (this.previewTimer !== null) {
-      clearTimeout(this.previewTimer);
-    }
-    this.previewTimer = setTimeout(() => {
-      this.previewTimer = null;
-      void this.refreshPreviewNow();
-    }, this.previewDebounceMs);
   }
 
   private scheduleSave(): void {
@@ -346,7 +359,13 @@ export class EditorSessionController {
   }
 
   async refreshPreviewNow(): Promise<void> {
-    if (this.disposed || this.state.activePath === null) return;
+    if (
+      this.disposed ||
+      this.state.activePath === null ||
+      isSpecialTab(this.state.activePath)
+    ) {
+      return;
+    }
     const reqEpoch = this.state.sessionEpoch;
     const reqVer = this.state.editVersion;
     const reqContent = this.state.draftContent;
@@ -383,7 +402,13 @@ export class EditorSessionController {
   }
 
   private async persistDraft(): Promise<boolean> {
-    if (this.disposed || this.state.activePath === null) return false;
+    if (
+      this.disposed ||
+      this.state.activePath === null ||
+      isSpecialTab(this.state.activePath)
+    ) {
+      return false;
+    }
 
     const targetPath = this.state.activePath;
     const reqEpoch = this.state.sessionEpoch;
@@ -401,9 +426,11 @@ export class EditorSessionController {
       }
 
       const newerDraftExists = reqVer < this.state.editVersion;
-      const nextLastSaved = reqVer >= this.state.savedVersion ? reqContent : this.state.lastSavedContent;
+      const nextLastSaved =
+        reqVer >= this.state.savedVersion ? reqContent : this.state.lastSavedContent;
       const nextSavedVer = Math.max(this.state.savedVersion, reqVer);
-      const shouldUpdatePreview = reqVer > this.state.previewVersion;
+      const shouldUpdatePreview =
+        this.state.viewMode === "preview" && reqVer > this.state.previewVersion;
 
       this.setState({
         note: doc,
@@ -424,7 +451,11 @@ export class EditorSessionController {
       const error = toVaultError(err);
       if (error.code === "Conflict") {
         this.clearSaveTimer();
-        this.setState({ conflict: { kind: "modified", path: targetPath } });
+        this.setState({
+          conflict: { kind: "modified", source: "optimistic", path: targetPath },
+          saveStatus: { kind: "dirty" },
+        });
+        return false;
       }
       this.setState({
         saveStatus: {
@@ -442,7 +473,7 @@ export class EditorSessionController {
     const action = this.state.saveStatus.failedAction;
     if (action === "load") {
       const target = this.state.activePath;
-      if (target !== null) {
+      if (target !== null && !isSpecialTab(target)) {
         await this.reloadCurrentNote(target);
       }
       return;
@@ -455,8 +486,8 @@ export class EditorSessionController {
   }
 
   discardLocalChanges(): void {
-    if (this.state.activePath === null) return;
-    this.clearTimers();
+    if (this.state.activePath === null || isSpecialTab(this.state.activePath)) return;
+    this.clearSaveTimer();
     const cleanContent = this.state.lastSavedContent;
     const nextVer = this.state.editVersion + 1;
     this.setState({
@@ -468,6 +499,7 @@ export class EditorSessionController {
       saveStatus: { kind: "saved", savedAt: this.now() },
       conflict: null,
     });
+    this.callbacks.onDraftChange?.(cleanContent, this.state.activePath);
   }
 
   showBrokenLinkNotice(target: string): void {
@@ -488,7 +520,13 @@ export class EditorSessionController {
    * Handles ExternalChangeEvent notifications from `vault-changed` (FR-011).
    */
   async handleVaultChanged(event: ExternalChangeEvent): Promise<void> {
-    if (this.disposed || this.state.activePath === null) return;
+    if (
+      this.disposed ||
+      this.state.activePath === null ||
+      isSpecialTab(this.state.activePath)
+    ) {
+      return;
+    }
     const active = this.state.activePath;
 
     if (event.kind === "Modified" && event.path === active) {
@@ -513,6 +551,7 @@ export class EditorSessionController {
             activePath: event.new_path,
             conflict: {
               kind: "renamed",
+              source: "watcher",
               oldPath: event.old_path,
               newPath: event.new_path,
             },
@@ -530,7 +569,7 @@ export class EditorSessionController {
 
     if (event.kind === "Deleted" && event.path === active) {
       if (!this.isDirty()) {
-        this.clearTimers();
+        this.clearSaveTimer();
         const nextEpoch = this.state.sessionEpoch + 1;
         this.setState({
           activePath: null,
@@ -553,7 +592,7 @@ export class EditorSessionController {
       } else {
         this.clearSaveTimer();
         this.setState({
-          conflict: { kind: "deleted", path: active },
+          conflict: { kind: "deleted", source: "watcher", path: active },
         });
       }
       return;
@@ -569,13 +608,13 @@ export class EditorSessionController {
     } else {
       this.clearSaveTimer();
       this.setState({
-        conflict: { kind: "modified", path },
+        conflict: { kind: "modified", source: "watcher", path },
       });
     }
   }
 
   private async reloadCurrentNote(path: string): Promise<void> {
-    this.clearTimers();
+    this.clearSaveTimer();
     const request = ++this.reloadRequest;
     const { sessionEpoch, editVersion, savedVersion, conflict } = this.state;
     const isCurrent = () =>
@@ -591,7 +630,9 @@ export class EditorSessionController {
       if (this.state.editVersion !== editVersion || this.state.savedVersion !== savedVersion) {
         if (this.isDirty()) {
           this.clearSaveTimer();
-          if (!conflict) this.setState({ conflict: { kind: "modified", path } });
+          if (!conflict) {
+            this.setState({ conflict: { kind: "modified", source: "watcher", path } });
+          }
         }
         return;
       }
@@ -611,7 +652,13 @@ export class EditorSessionController {
       });
       this.callbacks.onDocumentChange?.(doc);
     } catch (err) {
-      if (!isCurrent() || this.state.editVersion !== editVersion || this.state.savedVersion !== savedVersion) return;
+      if (
+        !isCurrent() ||
+        this.state.editVersion !== editVersion ||
+        this.state.savedVersion !== savedVersion
+      ) {
+        return;
+      }
       this.setState({
         saveStatus: {
           kind: "error",
@@ -634,6 +681,8 @@ export class EditorSessionController {
         ...this.state.note,
         backlinks: doc.backlinks,
         broken_links: doc.broken_links,
+        properties: doc.properties,
+        tags: doc.tags,
       };
       this.setState({ note: updatedNote });
       this.callbacks.onDocumentChange?.(updatedNote);
@@ -670,12 +719,14 @@ export class EditorSessionController {
       }
     } catch (error) {
       if (this.state.conflict !== conflict) return;
-      this.setState({ saveStatus: { kind: "error", error: toVaultError(error), failedAction: "save" } });
+      this.setState({
+        saveStatus: { kind: "error", error: toVaultError(error), failedAction: "save" },
+      });
     }
   }
 
   async recreateDeletedNote(): Promise<void> {
-    if (this.state.activePath === null) return;
+    if (this.state.activePath === null || isSpecialTab(this.state.activePath)) return;
     this.clearSaveTimer();
     const targetPath = this.state.activePath;
     const reqEpoch = this.state.sessionEpoch;
@@ -715,7 +766,7 @@ export class EditorSessionController {
 
   discardDeletedAndClose(): void {
     const closedPath = this.state.activePath;
-    this.clearTimers();
+    this.clearSaveTimer();
     const nextEpoch = this.state.sessionEpoch + 1;
     this.setState({
       activePath: null,

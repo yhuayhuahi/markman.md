@@ -13,6 +13,7 @@ export interface UseEditorSessionParams {
   defaultViewMode?: EditorViewMode;
   ipc?: VaultIpcClient;
   onDocumentChange?: (doc: NoteDocument | null) => void;
+  onDraftChange?: (draft: string, activePath: string | null) => void;
   onActivePathChange?: (newPath: string) => void;
   onNoteClosed?: (closedPath: string) => void;
 }
@@ -30,6 +31,7 @@ export function useEditorSession(params: UseEditorSessionParams): {
       defaultViewMode: params.defaultViewMode,
       callbacks: {
         onDocumentChange: params.onDocumentChange,
+        onDraftChange: params.onDraftChange,
         onActivePathChange: params.onActivePathChange,
         onNoteClosed: params.onNoteClosed,
       },
@@ -42,12 +44,14 @@ export function useEditorSession(params: UseEditorSessionParams): {
   useEffect(() => {
     controller.setCallbacks({
       onDocumentChange: params.onDocumentChange,
+      onDraftChange: params.onDraftChange,
       onActivePathChange: params.onActivePathChange,
       onNoteClosed: params.onNoteClosed,
     });
   }, [
     controller,
     params.onDocumentChange,
+    params.onDraftChange,
     params.onActivePathChange,
     params.onNoteClosed,
   ]);

@@ -34,7 +34,7 @@ test("a stale autosave retains the draft and blocks navigation until resolved", 
   };
   const controller = new EditorSessionController({
     ipc: ipc as VaultIpcClient,
-    defaultViewMode: "edit",
+    defaultViewMode: "live",
   });
   try {
     await controller.openNote("note.md");
@@ -43,6 +43,7 @@ test("a stale autosave retains the draft and blocks navigation until resolved", 
     assert.equal(await controller.flushSave(), false);
     assert.equal(current.content, "external");
     assert.equal(controller.getState().conflict?.kind, "modified");
+    assert.equal(controller.getState().saveStatus.kind, "dirty");
     assert.equal(await controller.openNote(null), false);
     assert.equal(controller.getState().draftContent, "my draft");
 
@@ -66,7 +67,7 @@ test("a late external reload preserves edits made while the read was pending", a
   };
   const controller = new EditorSessionController({
     ipc: ipc as VaultIpcClient,
-    defaultViewMode: "edit",
+    defaultViewMode: "live",
   });
   try {
     await controller.openNote("note.md");
@@ -79,7 +80,7 @@ test("a late external reload preserves edits made while the read was pending", a
     const state = controller.getState();
     assert.equal(state.draftContent, "new local draft");
     assert.equal(state.lastSavedContent, "original");
-    assert.deepEqual(state.conflict, { kind: "modified", path: "note.md" });
+    assert.deepEqual(state.conflict, { kind: "modified", source: "watcher", path: "note.md" });
     assert.equal(controller.isDirty(), true);
 
     await controller.resolveConflictReload();
@@ -115,18 +116,18 @@ test("second external change during conflict resolution prompts resolution again
   };
   const controller = new EditorSessionController({
     ipc: ipc as VaultIpcClient,
-    defaultViewMode: "edit",
+    defaultViewMode: "live",
   });
   try {
     await controller.openNote("note.md");
     controller.updateDraft("my draft");
     current = document("v2");
     assert.equal(await controller.flushSave(), false);
-    assert.deepEqual(controller.getState().conflict, { kind: "modified", path: "note.md" });
+    assert.deepEqual(controller.getState().conflict, { kind: "modified", source: "optimistic", path: "note.md" });
 
     // Explicit keep-mine encounters v3 on disk and must re-prompt conflict, preserving draft.
     await controller.resolveConflictKeepMine();
-    assert.deepEqual(controller.getState().conflict, { kind: "modified", path: "note.md" });
+    assert.deepEqual(controller.getState().conflict, { kind: "modified", source: "optimistic", path: "note.md" });
     assert.equal(controller.getState().draftContent, "my draft");
     assert.equal(current.content, "v3");
   } finally {

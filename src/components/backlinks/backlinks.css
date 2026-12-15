@@ -214,3 +214,168 @@
   font-size: 12px;
   color: var(--mm-text-secondary, #8b93a6);
 }
+
+/* --- MarkMan v2.0 Styles: 3-Tab Header, Outline H1-H6, Interactive GraphView --- */
+
+.mm-right-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+}
+
+.mm-right-tab-btn {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--mm-text-secondary, #8b93a6);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.mm-right-tab-btn:hover {
+  color: var(--mm-text-primary, #dce0e8);
+}
+
+.mm-right-tab-btn--active {
+  color: var(--mm-text-primary, #dce0e8);
+  border-bottom-color: var(--mm-accent-primary, #8ab4f8);
+}
+
+.mm-outline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mm-outline-item-btn {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--mm-text-primary, #dce0e8);
+  font-size: 12px;
+  padding: 5px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mm-outline-item-btn:hover {
+  background-color: var(--mm-bg-elevated, #262932);
+}
+
+.mm-outline-level-1 { padding-left: 8px; font-weight: 600; }
+.mm-outline-level-2 { padding-left: 18px; }
+.mm-outline-level-3 { padding-left: 28px; color: var(--mm-text-secondary, #8b93a6); }
+.mm-outline-level-4 { padding-left: 38px; color: var(--mm-text-secondary, #8b93a6); }
+.mm-outline-level-5 { padding-left: 48px; color: var(--mm-text-secondary, #8b93a6); }
+.mm-outline-level-6 { padding-left: 58px; color: var(--mm-text-secondary, #8b93a6); }
+
+/* GraphView */
+.mm-graph-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 220px;
+  height: 100%;
+  position: relative;
+  background-color: var(--mm-bg-editor, #1e1f24);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.mm-graph-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background-color: var(--mm-bg-panel, #181a1f);
+  border-bottom: 1px solid var(--mm-border, #2e3340);
+  font-size: 11px;
+  color: var(--mm-text-secondary, #8b93a6);
+}
+
+.mm-graph-controls-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mm-graph-btn {
+  appearance: none;
+  border: 1px solid var(--mm-border, #2e3340);
+  background-color: var(--mm-bg-elevated, #262932);
+  color: var(--mm-text-primary, #dce0e8);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mm-graph-svg {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  user-select: none;
+}
+
+.mm-graph-svg:active {
+  cursor: grabbing;
+}
+
+.mm-graph-edge {
+  stroke: var(--mm-border, #2e3340);
+  stroke-width: 1.2;
+  opacity: 0.75;
+}
+
+.mm-graph-edge--highlighted {
+  stroke: var(--mm-accent-primary, #8ab4f8);
+  stroke-width: 2;
+  opacity: 1;
+}
+
+.mm-graph-node-note {
+  fill: var(--mm-accent-primary, #8ab4f8);
+  cursor: pointer;
+}
+
+.mm-graph-node-tag {
+  fill: var(--mm-status-saved, #98c379);
+  cursor: pointer;
+}
+
+.mm-graph-node--dimmed {
+  opacity: 0.25;
+}
+
+.mm-graph-node--active {
+  stroke: var(--mm-text-primary, #dce0e8);
+  stroke-width: 2;
+}
+
+.mm-graph-label {
+  fill: var(--mm-text-secondary, #8b93a6);
+  font-size: 10px;
+  pointer-events: none;
+}
