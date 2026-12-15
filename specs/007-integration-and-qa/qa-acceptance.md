@@ -11,7 +11,7 @@ El recorrido usó el binario release con WebView2 e IPC nativo, compilado con Ru
 | Renombrar la nota activa | El árbol y la pestaña mostraron `entrada-renombrada`. Se verificó que `entrada.md` dejó de existir y que el archivo bajo la nueva ruta conservó el Markdown. |
 | Conservar mis cambios | El aviso mostró el borrador mientras el disco tenía la versión externa. Al elegir la acción, desapareció el aviso y el borrador quedó escrito en disco. |
 | Recargar versión externa | Se generó un segundo conflicto. La versión externa quedó en el editor y en disco, y el borrador de esa prueba no se persistió. |
-| Borrar la nota activa | La confirmación se abrió para `borrar-qa.md`, con la nota activa y el archivo todavía presente en disco. Queda pendiente confirmar y comprobar el borrado. |
+| Borrar la nota activa | La confirmación se abrió para la nota activa `borrar-qa.md`. El usuario informó que la eliminó. Se verificó que el archivo ya no existía en disco y que las otras dos notas se conservaron. |
 
 ## Linux
 

@@ -60,14 +60,14 @@ T003–T005 establecen el servicio base. T006–T008 requieren ese servicio y T0
 ## Aceptación complementaria
 
 - Linux pasó el recorrido completo de escritorio en Ubuntu WSL2 con Xvfb y el binario WebKitGTK. Windows pasó el renombrado de la nota activa y las dos opciones de resolución de conflictos.
-- El borrado de Windows quedó en la confirmación para `borrar-qa.md`. [Informe de aceptación](./qa-acceptance.md)
+- El usuario confirmó el borrado en Windows de `borrar-qa.md` y se comprobó en disco. [Informe de aceptación](./qa-acceptance.md)
 
 ## Phase 6: Convergence
 
 - [x] T017 CRITICAL: Fix `clippy::collapsible_if` errors in `crates/vault_core/src/service.rs` so `cargo clippy --workspace --all-targets -- -D warnings` passes cleanly per Constitution VII (contradicts)
 - [x] T018 Update `specs/001-core-foundation/data-model.md` to document `NoteDocument.revision` and `VaultError::Conflict` for full contract parity with `domain.rs`, `src/types/contracts.ts`, and `ipc-contracts.md` per Plan §1 / Constitution IV (partial)
 - [x] T019 Add barrier-coordinated concurrency tests in `crates/vault_core/tests/vault_service.rs` (rapid saves, vault switch during pending operations/events) and a second-change-during-resolution test in `src/components/editor/editorRevision.test.ts` per SC-002 / US2 / T008 (partial)
-- [ ] T020 Execute and document the Linux test suites and desktop walkthrough (plus UI create/rename/delete and interactive conflict resolution) in `specs/007-integration-and-qa/` per SC-003 / FR-006 / T014 (partial) — *Suites, release y métricas en Fedora documentados en `qa-linux.md`. En Ubuntu WSL2 se verificaron el flujo gráfico, el renombrado, el borrado y ambas opciones de conflicto. Quedan por verificar la creación desde la UI y el borrado confirmado desde Windows*
+- [ ] T020 Execute and document the Linux test suites and desktop walkthrough (plus UI create/rename/delete and interactive conflict resolution) in `specs/007-integration-and-qa/` per SC-003 / FR-006 / T014 (partial) — *Suites, release y métricas en Fedora documentados en `qa-linux.md`. En Ubuntu WSL2 se verificaron el flujo gráfico, el renombrado, el borrado y ambas opciones de conflicto. El borrado desde Windows quedó confirmado y verificado en disco. Queda por verificar la creación desde la UI*
 - [x] T021 Add a disk-rebuild recovery path in `crates/vault_core/src/service.rs` and invoke it from `src-tauri/src/lib.rs` when external-change reconciliation exhausts transient retries per Plan §1 / Edge Cases / T004 (partial)
 - [x] T022 Extend `src/services/ipc.test.ts` to verify `MockVaultProvider` `Conflict` handling and `tauriProvider` command/argument/error/event parity per FR-005 / T010 (partial)
 - [ ] T023 Complete desktop benchmark measurements for time-to-interactive and 5 independent loaded-vault runs and record reproducible results in `specs/007-integration-and-qa/` per SC-004 / US5 / FR-007 / T016 (partial)
