@@ -8,10 +8,12 @@ El sistema se organiza de extremo a extremo en capas desacopladas con responsabi
 estrictamente acotadas:
 
 1. **Capa de Presentación y Cliente IPC (`src/`)**: Interfaz de escritorio liviana en TypeScript
-   que gestiona el estado visual, la edición de Markdown en texto plano y la vista previa HTML.
-   Consume el backend exclusivamente mediante `src/services/ipc.ts` y los tipos espejo de
-   `src/types/contracts.ts` (usando mocks en desarrollo paralelo y transporte Tauri en
-   integración), sin acceso directo al sistema de archivos ni lógica de dominio.
+   que gestiona el estado visual, la edición de Markdown en modos *Live Preview*, *Fuente
+   estilizado* y *Lectura*, además de vistas auxiliares (explorador, búsqueda, backlinks,
+   outline, calendario, grafo y pestaña de configuraciones). Consume el backend exclusivamente
+   mediante `src/services/ipc.ts` y los tipos espejo de `src/types/contracts.ts` (usando mocks
+   en desarrollo paralelo y transporte Tauri en integración), sin acceso directo al sistema de
+   archivos ni lógica de dominio.
 2. **Capa Adaptadora IPC (`src-tauri/`)**: Frontera delgada de integración con el runtime de
    Tauri. Expone comandos IPC (máximo 15 líneas efectivas por comando, cero lógica de negocio,
    cero `panic!`), serializa respuestas `Result<T, VaultError>` y traduce las notificaciones de
@@ -21,16 +23,20 @@ estrictamente acotadas:
    secuenciando las operaciones entre persistencia, análisis puro, renderizado y estructuras
    residentes en memoria.
 4. **Núcleo Funcional Puro (`parser/`, `renderer/`)**: Submódulos deterministas sin estado ni
-   I/O dentro de `vault_core` dedicados a extraer y resolver `[[wikilinks]]` (`parser/`) y a
-   transformar Markdown en HTML estrictamente sanitizado (`renderer/`).
+   I/O dentro de `vault_core` dedicados a extraer y resolver `[[wikilinks]]`, propiedades YAML
+   (frontmatter) y `#etiquetas` (`parser/`), y a transformar Markdown —incluidos bloques de
+   código cercados con backticks o tildes, callouts y HTML seguro de maquetación— en HTML
+   estrictamente sanitizado (`renderer/`).
 5. **Núcleo Stateful Derivado en Memoria (`graph/`, `search/`)**: Submódulos en RAM que
-   mantienen únicamente la topología de enlaces (salientes, backlinks y enlaces rotos en
-   `graph/`) y el índice liviano de búsqueda en texto plano (`search/`). Todo su estado DEBE
-   ser efímero y 100 % reconstruible desde los archivos `.md` en disco.
+   mantienen únicamente la topología unificada de enlaces entre notas y etiquetas (salientes,
+   backlinks, enlaces rotos y snapshot de grafo en `graph/`) y el índice liviano de búsqueda
+   sobre texto plano, etiquetas y propiedades (`search/`). Todo su estado DEBE ser efímero y
+   100 % reconstruible desde los archivos `.md` en disco.
 6. **Capa de Storage Local y Observación (`storage/`)**: Submódulo responsable de toda
    interacción con el sistema de archivos local: validación canonicalizada contra
-   *path-traversal*, lecturas bajo demanda, escrituras atómicas (`temp -> sync -> rename`) y
-   monitoreo asíncrono de la bóveda abierta mediante *File Watcher*.
+   *path-traversal*, lecturas bajo demanda, escrituras atómicas (`temp -> sync -> rename`),
+   persistencia confinada de configuración local en `.markman/` (`config.json` y
+   `themes/*.json`) y monitoreo asíncrono de la bóveda abierta mediante *File Watcher*.
 
 ```text
 [ UI Frontend (src/) ]
@@ -42,31 +48,31 @@ estrictamente acotadas:
 [ Orquestador: VaultService (crates/vault_core/src/service.rs) ]
    |---> [ Puro: parser/ ]    [ Puro: renderer/ ]    (sin estado, sin I/O)
    |---> [ RAM:  graph/  ]    [ RAM:  search/   ]    (reconstruibles, sin caché HTML)
-   +---> [ I/O:  storage/ (Escritura atómica + Guardia de rutas + File Watcher) ]
+   +---> [ I/O:  storage/ (Escritura atómica + Guardia de rutas + .markman/ + File Watcher) ]
             |  ^
-            v  |  Archivos .md locales (única fuente de verdad)
+            v  |  Archivos .md locales (fuente de verdad) + .markman/ (configuración local)
          [ Sistema de Archivos de la Bóveda ]
 ```
 
 ### Flujo de Datos Bidireccional y File Watcher
 
-Toda interacción en el sistema DEBE seguir uno de los cuatro recorridos canónicos de ida y
-vuelta:
+Toda interacción en el sistema DEBE seguir uno de los recorridos canónicos de ida y vuelta:
 
 - **Apertura e indexación de bóveda (`UI -> IPC -> Core -> Disco -> RAM -> IPC -> UI`)**:
   La UI solicita abrir una carpeta raíz a través de `ipc.ts` → `src-tauri` delega en
   `VaultService` → `storage/` canonicaliza y fija la raíz permitida, escanea los archivos `.md`
-  e inicia el *File Watcher* → `VaultService` alimenta `parser/` con cada nota para construir
-  en RAM el grafo inicial (`graph/`) y el índice de texto plano (`search/`), descartando el
-  cuerpo completo tras indexar → `VaultService` retorna el DTO de resumen de bóveda →
-  `src-tauri` lo serializa hacia la UI.
+  visibles (excluyendo `.markman/` y rutas ocultas del árbol de notas) e inicia el *File
+  Watcher* → `VaultService` alimenta `parser/` con cada nota para extraer enlaces, propiedades
+  y etiquetas y construir en RAM el grafo inicial (`graph/`) y el índice de búsqueda
+  (`search/`), descartando el cuerpo completo tras indexar → `VaultService` retorna el DTO de
+  resumen de bóveda → `src-tauri` lo serializa hacia la UI.
 - **Lectura y renderizado bajo demanda (`UI -> IPC -> Core -> Disco -> Puro -> IPC -> UI`)**:
   Al seleccionar una nota, la UI invoca su carga por ruta relativa → `src-tauri` llama a
   `VaultService` → `storage/` verifica que la ruta pertenezca a la bóveda y lee el `.md` desde
-  disco → `VaultService` ejecuta `parser/` (resolución de `[[wikilinks]]`), `renderer/`
-  (generación y sanitización de HTML únicamente para esa nota activa) y consulta `graph/`
-  (backlinks y enlaces rotos asociados) → el DTO resultante o un `VaultError` tipado regresa
-  serializado por `src-tauri` hasta `ipc.ts` y la UI.
+  disco → `VaultService` ejecuta `parser/` (resolución de `[[wikilinks]]`, propiedades YAML y
+  `#etiquetas`), `renderer/` (generación y sanitización de HTML únicamente para esa nota
+  activa) y consulta `graph/` (backlinks y enlaces rotos asociados) → el DTO resultante o un
+  `VaultError` tipado regresa serializado por `src-tauri` hasta `ipc.ts` y la UI.
 - **Edición y escritura atómica (`UI -> IPC -> Core -> Disco -> RAM -> IPC -> UI`)**:
   Al guardar cambios, la UI envía el Markdown editado → `src-tauri` invoca `VaultService` →
   `storage/` valida la ruta contra *path-traversal* y ejecuta la escritura atómica
@@ -74,16 +80,22 @@ vuelta:
   sobre su propia escritura → confirmada la persistencia en disco, `VaultService` re-ejecuta
   `parser/`, actualiza incrementalmente `graph/` y `search/` en RAM, produce el HTML sanitizado
   actualizado si la vista lo requiere y confirma la operación a la UI con DTOs tipados.
+- **Configuración local de bóveda (`UI -> IPC -> Core -> .markman/ -> IPC -> UI`)**:
+  Al leer o guardar preferencias de interfaz o temas JSON, la UI invoca los comandos tipados de
+  configuración a través de `ipc.ts` → `src-tauri` delega en `VaultService` → `storage/` opera
+  de forma atómica exclusivamente dentro de `<vault>/.markman/` sin alterar notas `.md` ni
+  disparar eventos de cambio de notas.
 - **Sincronización reactiva por cambios externos (*File Watcher*)**
   (`Disco -> Storage -> Core -> RAM -> Evento IPC -> UI`):
   Cuando un editor externo, Git o el sistema operativo crea, modifica, renombra o elimina un
   archivo `.md` dentro de la bóveda, el *File Watcher* en `storage/` captura el evento nativo,
-  descarta rutas fuera de la raíz autorizada o archivos no relevantes y entrega un evento de
-  dominio a `VaultService`. `VaultService` relee el archivo afectado desde `storage/` (si sigue
-  existiendo), recalcula enlaces en `parser/`, sincroniza incrementalmente `graph/` y `search/`
-  en RAM (o purga la entrada si fue eliminado) y emite una notificación agnóstica de dominio
-  (definida mediante tipos/traits de `domain.rs`) que `src-tauri` captura y despacha como
-  evento IPC hacia `ipc.ts` para refrescar la UI en caliente sin acoplar `vault_core` a Tauri.
+  descarta rutas fuera de la raíz autorizada o archivos no relevantes (incluyendo `.markman/`)
+  y entrega un evento de dominio a `VaultService`. `VaultService` relee el archivo afectado
+  desde `storage/` (si sigue existiendo), recalcula enlaces, propiedades y etiquetas en
+  `parser/`, sincroniza incrementalmente `graph/` y `search/` en RAM (o purga la entrada si fue
+  eliminado) y emite una notificación agnóstica de dominio (definida mediante tipos/traits de
+  `domain.rs`) que `src-tauri` captura y despacha como evento IPC hacia `ipc.ts` para refrescar
+  la UI en caliente sin acoplar `vault_core` a Tauri.
 
 ### Reglas Estrictas de Dependencia entre Módulos
 
@@ -149,22 +161,25 @@ núcleo y la interfaz liviana sin bloqueos cruzados.
   autorizado para componer y orquestar llamadas entre `storage/`, `renderer/`, `parser/`,
   `graph/` y `search/`.
 
-**Justificación**: En un desarrollo paralelo de 5 integrantes, prohibir dependencias laterales
-elimina colisiones de merge, impide dependencias circulares y garantiza fronteras de propiedad
-claras por módulo.
+**Justificación**: Prohibir dependencias laterales elimina colisiones de merge, impide
+dependencias circulares y garantiza fronteras de propiedad claras por módulo.
 
 ### III. Arquitectura Híbrida de Tres Capas
 
 - El diseño interno del sistema DEBE respetar estrictamente tres capas con garantías distintas:
   - **Núcleo Funcional Puro (sin estado ni I/O)**: el renderizado de Markdown a HTML
-    (`renderer/`) y la extracción/resolución de `[[wikilinks]]` (`parser/`) DEBEN implementarse
-    como funciones deterministas puras, sin mutación global ni acceso a sistema de archivos.
-  - **Núcleo Stateful en Memoria (RAM)**: el grafo de enlaces —incluyendo backlinks y enlaces
-    rotos (`graph/`)— y el índice de búsqueda (`search/`) DEBEN mantenerse en memoria como
-    estado derivado y 100 % reconstruible desde los archivos `.md` en disco.
-  - **Capa de Storage y Frontera IPC**: el acceso atómico al sistema de archivos, el observador
-    de cambios externos (*File Watcher*) en `storage/` y el despacho de comandos/eventos en
-    `src-tauri` DEBEN concentrar todos los efectos laterales de entrada/salida.
+    (`renderer/`, incluyendo bloques de código cercados, callouts y HTML seguro) y la
+    extracción/resolución de `[[wikilinks]]`, propiedades YAML y `#etiquetas` (`parser/`)
+    DEBEN implementarse como funciones deterministas puras, sin mutación global ni acceso a
+    sistema de archivos.
+  - **Núcleo Stateful en Memoria (RAM)**: el grafo unificado de notas y etiquetas —incluyendo
+    backlinks, enlaces rotos y snapshot de topología (`graph/`)— y el índice de búsqueda sobre
+    texto plano, etiquetas y propiedades (`search/`) DEBEN mantenerse en memoria como estado
+    derivado y 100 % reconstruible desde los archivos `.md` en disco.
+  - **Capa de Storage y Frontera IPC**: el acceso atómico al sistema de archivos (notas `.md` y
+    configuración local en `.markman/`), el observador de cambios externos (*File Watcher*) en
+    `storage/` y el despacho de comandos/eventos en `src-tauri` DEBEN concentrar todos los
+    efectos laterales de entrada/salida.
 
 **Justificación**: Separar funciones puras, estado efímero reconstruible e I/O real simplifica
 la concurrencia, facilita pruebas unitarias sin infraestructura pesada y permite reconstruir el
@@ -172,16 +187,20 @@ estado ante modificaciones externas en la bóveda.
 
 ### IV. Integridad de Datos y Seguridad por Diseño (NO NEGOCIABLE)
 
-- **Escritura atómica**: Toda escritura o modificación de archivos en disco DEBE ejecutarse de
-  forma atómica siguiendo la secuencia `archivo temporal -> sync en disco -> rename` dentro del
-  directorio destino.
+- **Escritura atómica**: Toda escritura o modificación de archivos en disco —tanto notas `.md`
+  como archivos de configuración en `.markman/`— DEBE ejecutarse de forma atómica siguiendo la
+  secuencia `archivo temporal -> sync en disco -> rename` dentro del directorio destino.
 - **Protección contra Path-Traversal**: Toda ruta recibida o derivada DEBE canonicalizarse y
-  validarse contra el directorio raíz de la bóveda abierta; ninguna operación PUEDE leer,
-  listar, escribir ni eliminar recursos ubicados fuera de dicha raíz (incluyendo escapes por
-  `..` o enlaces simbólicos externos).
+  validarse contra el directorio raíz de la bóveda abierta (y contra `<vault>/.markman/` para
+  operaciones de configuración); ninguna operación PUEDE leer, listar, escribir ni eliminar
+  recursos ubicados fuera de dicha raíz (incluyendo escapes por `..` o enlaces simbólicos
+  externos).
 - **Sanitización obligatoria de HTML**: Todo HTML producido por el renderizador Markdown DEBE
-  sanitizarse estrictamente antes de cruzar hacia la interfaz, bloqueando `<script>`,
-  `<iframe>`, `<object>`, `<embed>`, atributos de eventos inline y esquemas URI ejecutables.
+  sanitizarse estrictamente antes de cruzar hacia la interfaz. Se PUEDE permitir una lista
+  blanca acotada de etiquetas y clases seguras de maquetación y resaltado de código (como
+  `<details>`, `<summary>`, `<kbd>`, `<mark>`, `<sub>`, `<sup>`, `<br>`, `<div>` y `<span>`
+  con clases controladas), pero DEBE mantenerse bloqueo absoluto de `<script>`, `<iframe>`,
+  `<object>`, `<embed>`, atributos de eventos inline (`on*`) y esquemas URI ejecutables.
 - **Frontera IPC libre de pánicos**: Ningún comando o manejador IPC en `src-tauri` PUEDE
   ejecutar `panic!`, ni usar `unwrap()` o `expect()` no verificados ante entradas o fallos de
   I/O; todo comando DEBE devolver errores tipados y serializables mediante `VaultError`.
@@ -194,29 +213,33 @@ inesperados.
 ### V. Rendimiento y Huella Mínima de RAM
 
 - Los archivos `.md` en el sistema de archivos local DEBEN ser la única fuente de verdad
-  persistente de la bóveda.
-- En memoria RAM ÚNICAMENTE DEBEN conservarse la estructura del grafo de rutas/enlaces y el
-  índice de texto plano indispensable para ejecutar búsquedas rápidas; el cuerpo completo de
+  persistente del contenido de las notas de la bóveda.
+- Se autoriza la carpeta reservada `.markman/` dentro de la bóveda exclusivamente para
+  persistencia local de configuración de interfaz (`config.json`) y definiciones de temas
+  (`themes/*.json`); `.markman/` NO DEBE almacenar contenido de notas, cachés de HTML ni
+  índices binarios persistentes.
+- En memoria RAM ÚNICAMENTE DEBEN conservarse la estructura del grafo de rutas/enlaces/etiquetas
+  y el índice liviano de búsqueda (texto plano, etiquetas y propiedades); el cuerpo completo de
   las notas DEBE leerse bajo demanda.
 - Queda ESTRICTAMENTE PROHIBIDO pre-generar o almacenar en caché en RAM el HTML renderizado de
   toda la bóveda; el HTML solo DEBE generarse para la nota actualmente visualizada.
 
 **Justificación**: Acotar el estado residente en RAM al grafo e índice liviano mantiene un
 consumo de memoria mínimo y constante frente al crecimiento de la bóveda, cumpliendo la promesa
-de ligereza nativa de Rust y Tauri.
+de ligereza nativa de Rust y Tauri frente a editores basados en Electron.
 
 ### VI. Desarrollo Paralelo Guiado por Contratos y Pruebas
 
-- **Contrato congelado y tipado espejo**: Antes de implementar funcionalidades en paralelo, los
-  DTOs, traits y variantes de `VaultError` DEBEN congelarse en `crates/vault_core/src/domain.rs`
-  y reflejarse de forma idéntica en `src/types/contracts.ts`.
-- **Aislamiento del Frontend mediante mocks**: Durante el desarrollo paralelo, la interfaz DEBE
-  comunicarse exclusivamente a través de `src/services/ipc.ts`, operando contra mocks fieles a
-  `contracts.ts` mientras los comandos reales de `src-tauri` se completan o integran.
+- **Contrato congelado y tipado espejo**: Antes de implementar funcionalidades en los módulos
+  consumidores, los DTOs, traits y variantes de `VaultError` DEBEN congelarse en
+  `crates/vault_core/src/domain.rs` y reflejarse de forma idéntica en `src/types/contracts.ts`.
+- **Aislamiento del Frontend mediante mocks**: Durante el desarrollo y pruebas unitarias, la
+  interfaz DEBE comunicarse exclusivamente a través de `src/services/ipc.ts`, manteniendo mocks
+  fieles a `contracts.ts` y paridad verificada con el transporte real de Tauri.
 - **Pruebas unitarias e integración con disco temporal**: Toda lógica en `crates/vault_core`
-  DEBE contar con pruebas unitarias automatizadas. Los flujos de `storage/`, el *File Watcher*
-  y la coordinación de `VaultService` DEBEN validarse con pruebas de integración automatizadas
-  sobre bóvedas temporales reales creadas con `tempfile`.
+  DEBE contar con pruebas unitarias automatizadas. Los flujos de `storage/` (incluyendo
+  `.markman/`), el *File Watcher* y la coordinación de `VaultService` DEBEN validarse con
+  pruebas de integración automatizadas sobre bóvedas temporales reales creadas con `tempfile`.
 
 **Justificación**: El enfoque *contract-first* con mocks desacopla el ritmo del frontend y del
 núcleo en Rust, mientras que las pruebas sobre `tempfile` verifican atomicidad, permisos y
@@ -227,14 +250,15 @@ eventos reales del sistema operativo sin contaminar el entorno de desarrollo.
 - Queda ESTRICTAMENTE PROHIBIDO especificar, diseñar, preparar ganchos especulativos o
   implementar cualquiera de los siguientes elementos fuera de alcance:
   - Sistema de plugins o extensiones de terceros.
-  - Editor WYSIWYG o modo *Live Preview* en línea sobre el mismo lienzo de edición.
   - Sincronización nativa o integrada en la nube.
   - Colaboración multiusuario en tiempo real.
   - Versión o soporte para dispositivos móviles.
 
-**Justificación**: Congelar fronteras negativas protege al equipo de 5 personas frente a la
-sobreingeniería y la desviación de alcance (*scope creep*), asegurando entregas enfocadas en un
-gestor de notas Markdown de escritorio sólido, veloz y mantenible.
+**Justificación**: A partir de la versión `2.0.0` se autoriza el modo *Live Preview* en línea
+dentro del editor (implementado sobre el Markdown crudo sin caché global de HTML) para ofrecer
+una experiencia competitiva en escritorio, mientras se mantienen firmes las fronteras negativas
+que evitan la complejidad de ecosistemas de plugins, sincronización distribuida y plataformas
+móviles.
 
 ## Stack Tecnológico y Topología del Repositorio
 
@@ -244,34 +268,35 @@ gestor de notas Markdown de escritorio sólido, veloz y mantenible.
 - **Topología obligatoria de código fuente**:
   - `crates/vault_core/src/domain.rs`: definiciones canónicas de DTOs serializables, traits de
     puertos internos y enum `VaultError`.
-  - `crates/vault_core/src/parser/`: funciones puras de análisis de Markdown y extracción o
-    resolución de `[[wikilinks]]`.
-  - `crates/vault_core/src/renderer/`: funciones puras de conversión Markdown a HTML y
-    sanitización de salida.
-  - `crates/vault_core/src/graph/`: estructuras en RAM para grafo dirigido de notas, backlinks
-    y detección de enlaces rotos.
-  - `crates/vault_core/src/search/`: índice en RAM sobre texto plano y consultas de búsqueda.
-  - `crates/vault_core/src/storage/`: operaciones atómicas de disco, guardia contra
-    path-traversal y observador de archivos externos (*File Watcher*).
+  - `crates/vault_core/src/parser/`: funciones puras de análisis de Markdown, propiedades YAML
+    (frontmatter), `#etiquetas` y extracción o resolución de `[[wikilinks]]`.
+  - `crates/vault_core/src/renderer/`: funciones puras de conversión Markdown a HTML (bloques
+    de código cercados con `` ``` `` y `~~~`, callouts, HTML seguro) y sanitización de salida.
+  - `crates/vault_core/src/graph/`: estructuras en RAM para grafo dirigido unificado de notas y
+    etiquetas, backlinks, enlaces rotos y exportación de snapshot de grafo.
+  - `crates/vault_core/src/search/`: índice en RAM sobre texto plano, etiquetas y propiedades,
+    y consultas de búsqueda.
+  - `crates/vault_core/src/storage/`: operaciones atómicas de disco para notas `.md` y
+    configuración local `.markman/`, guardia contra path-traversal y observador de archivos
+    externos (*File Watcher*).
   - `crates/vault_core/src/service.rs`: `VaultService`, único orquestador del dominio.
   - `src-tauri/`: registro de estado Tauri, comandos IPC (máximo 15 líneas por comando) y
     puente de eventos del *File Watcher* hacia la UI.
   - `src/types/contracts.ts` y `src/services/ipc.ts`: tipos espejo del contrato IPC y cliente
-    de comunicación con soporte de mocks para trabajo paralelo.
+    de comunicación con soporte de mocks para desarrollo y pruebas.
 - **Restricción de red y privacidad**: `vault_core` opera 100 % offline sobre archivos locales y
   NO DEBE incluir clientes HTTP, telemetría remota ni servicios externos.
 
 ## Flujo de Trabajo SDD y Puertas de Calidad
 
-- **Ejecución estricta bajo SDD (Spec-Driven Development)**: Todo cambio funcional del equipo
-  de 5 personas DEBE seguir la secuencia documental `spec.md` → `plan.md` → `tasks.md` antes de
-  su codificación. Ninguna tarea de implementación PUEDE contradecir el contrato aprobado.
-- **Particionado paralelo del equipo**: La asignación de tareas en `tasks.md` DEBE alinearse
-  con las fronteras físicas de módulos para permitir que los 5 integrantes trabajen en ramas o
-  áreas independientes sin editar los mismos archivos de implementación simultáneamente. Toda
-  modificación posterior a un contrato congelado (`domain.rs` / `contracts.ts`) DEBE aprobarse
-  en un cambio atómico dedicado antes de actualizar los módulos consumidores.
-- **Puertas de calidad obligatorias en cada Pull Request**:
+- **Ejecución estricta bajo SDD (Spec-Driven Development)**: Todo cambio funcional DEBE seguir
+  la secuencia documental `spec.md` → `plan.md` → `tasks.md` antes de su codificación. Ninguna
+  tarea de implementación PUEDE contradecir el contrato aprobado.
+- **Particionado de módulos y evolución atómica de contratos**: Las tareas en `tasks.md` DEBEN
+  alinearse con las fronteras físicas de módulos. Toda modificación posterior a un contrato
+  congelado (`domain.rs` / `contracts.ts`) DEBE aprobarse y consolidarse en un cambio atómico
+  dedicado antes de actualizar los módulos consumidores.
+- **Puertas de calidad obligatorias en cada integración**:
   - Ejecución exitosa de `cargo test` en `crates/vault_core`, incluyendo pruebas unitarias de
     módulos puros/stateful y pruebas de integración con `tempfile`.
   - Verificación de *Zero-Collision*: cero importaciones cruzadas entre `storage/`, `renderer/`,
@@ -279,8 +304,9 @@ gestor de notas Markdown de escritorio sólido, veloz y mantenible.
   - Verificación de frontera IPC: comandos en `src-tauri` con ≤ 15 líneas efectivas, cero lógica
     de negocio, retorno tipado con `VaultError` y ausencia de `panic!`, `unwrap()` o `expect()`
     no garantizados.
-  - Verificación de seguridad y memoria: cobertura explícita de casos de path-traversal,
-    payloads XSS en HTML renderizado, escritura atómica y ausencia de caché global de HTML.
+  - Verificación de seguridad y memoria: cobertura explícita de casos de path-traversal (notas y
+    `.markman/`), payloads XSS en HTML renderizado, escritura atómica y ausencia de caché global
+    de HTML.
   - Verificación de paridad de tipos entre `domain.rs`, `src/types/contracts.ts` y los mocks en
     `src/services/ipc.ts`.
 
@@ -290,11 +316,11 @@ gestor de notas Markdown de escritorio sólido, veloz y mantenible.
   preferencia técnica individual o decisión en artefactos de feature. Los términos en
   mayúsculas `DEBE` / `DEBEN` (`MUST`) y `NO DEBE` / `PROHIBIDO` (`MUST NOT`) son obligatorios
   y no negociables; cualquier incumplimiento constituye un hallazgo **CRÍTICO** que bloquea la
-  aprobación de planes y Pull Requests.
+  aprobación de planes y entregas.
 - **Procedimiento de enmienda**: Toda modificación a `.specify/memory/constitution.md` DEBE
-  tramitarse en un Pull Request exclusivo que incluya justificación técnica, evaluación de
-  impacto sobre `domain.rs`, `contracts.ts` y especificaciones vigentes, plan de migración si
-  aplica, y aprobación explícita de al menos 4 de los 5 integrantes del equipo.
+  tramitarse en un cambio o Pull Request exclusivo que incluya justificación técnica,
+  evaluación de impacto sobre `domain.rs`, `contracts.ts` y especificaciones vigentes, y plan
+  de migración cuando aplique.
 - **Política de versionado semántico (`MAJOR.MINOR.PATCH`)**:
   - `MAJOR`: Eliminación, debilitamiento o cambio incompatible de principios arquitectónicos,
     reglas de aislamiento *Zero-Collision*, garantías de seguridad o exclusiones de alcance.
@@ -302,9 +328,9 @@ gestor de notas Markdown de escritorio sólido, veloz y mantenible.
   - `PATCH`: Mejoras de redacción, correcciones tipográficas o aclaraciones que no alteren las
     reglas normativas vigentes.
 - **Revisión continua de cumplimiento**: Cada fase de planificación (`/speckit-plan`), análisis
-  de artefactos (`/speckit-analyze`) y revisión de Pull Request DEBE validar explícitamente el
-  cumplimiento de los Principios I al VII. Cualquier complejidad adicional dentro del alcance
-  permitido DEBE justificarse por escrito demostrando que no vulnera el aislamiento de módulos
-  ni el presupuesto mínimo de RAM.
+  de artefactos (`/speckit-analyze`), implementación y convergencia (`/speckit-converge`) DEBE
+  validar explícitamente el cumplimiento de los Principios I al VII. Cualquier complejidad
+  adicional dentro del alcance permitido DEBE justificarse por escrito demostrando que no
+  vulnera el aislamiento de módulos ni el presupuesto mínimo de RAM.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-08
+**Version**: 2.0.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-15
