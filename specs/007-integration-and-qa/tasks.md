@@ -1,0 +1,51 @@
+# Tareas de la fase 007 — Integración y QA
+
+[Especificación](./spec.md) · [Plan](./plan.md)
+
+## Historias y puntos por rol
+
+| Historia | Rol responsable | Prioridad | Puntos provisionales |
+|---|---|---|---:|
+| US1 · Bóveda y ocho casos de uso | Integración del núcleo | P1 | 8 |
+| US2 · Watcher, concurrencia y conflictos | Integración del núcleo | P1 | 8 |
+| US3 · Flujo nativo en escritorio | Frontend y Tauri | P1 | 8 |
+| US4 · Suite de integración y aceptación | QA | P2 | 5 |
+| US5 · Benchmark comparativo | QA y rendimiento | P2 | 5 |
+| **Total** | | | **34** |
+
+Por rol, la distribución es **16** para integración del núcleo, **8** para frontend y Tauri, **5** para QA y **5** para QA y rendimiento. Reestimar US2 si se aprueba un cambio de contrato de mayor alcance.
+
+## Fase 1 · Preparación
+
+- [ ] T001 Confirmar que 002–006 están integradas en `main`, levantar la línea base de pruebas e inventariar contratos y puntos de montaje. [FR-001, FR-005]
+- [ ] T002 [US2] Diseñar y revisar la precondición del guardado, el flujo de conflicto y los casos de carrera. Si requiere cambio de contrato congelado, aprobarlo en un cambio dedicado antes de implementar sus consumidores. [FR-004]
+
+## Fase 2 · Servicio de bóveda
+
+- [ ] T003 [US1] Componer los módulos reales en `service.rs` e implementar apertura transaccional de sesión, hidratación, lectura, previsualización y búsqueda. [FR-001, FR-002]
+- [ ] T004 [US1] Implementar creación, guardado, renombrado y borrado con actualización del catálogo y de los dos índices después de persistir. Definir recuperación si el estado derivado queda incompleto. [FR-001, FR-002]
+- [ ] T005 [US1] Añadir pruebas de los ocho casos de uso, fallos y reapertura con directorios `tempfile`. [SC-001]
+
+## Fase 3 · Watcher y concurrencia
+
+- [ ] T006 [US2] Integrar el watcher con el servicio. Reconciliar creación, edición, renombrado y borrado antes de publicar eventos. Filtrar eventos propios, duplicados y sesiones anteriores. [FR-003]
+- [ ] T007 [US2] Implementar la precondición de escritura aprobada en T002 y los errores de conflicto. Cubrir el primer conflicto y la revalidación al guardar por decisión explícita. [FR-004]
+- [ ] T008 [US2] Probar con barreras guardados rápidos, cambios externos antes de la notificación, cambios durante la resolución y cambio de bóveda. Ejercitar también el watcher real con plazo acotado. [SC-002]
+
+## Fase 4 · UI nativa
+
+- [ ] T009 [US3] Conectar el receptor del servicio al retransmisor Tauri y verificar su ciclo de vida por bóveda. [FR-003, FR-005]
+- [ ] T010 [US3] Seleccionar el transporte nativo por defecto y configurar el mock explícito en pruebas. Verificar DTO, errores y eventos en ambos transportes. [FR-005]
+- [ ] T011 [US3] Montar explorador, editor y backlinks desde `App.tsx`. Conectar selección, búsqueda y navegación; coordinar borrador, renombrado, borrado y conflicto externo. [FR-004, FR-005]
+- [ ] T012 [US3] Validar la apertura nativa, los tres modos, el autosave, los wikilinks, los backlinks y la búsqueda en el binario de escritorio. [SC-003]
+
+## Fase 5 · Aceptación y métricas
+
+- [ ] T013 [US4] Automatizar la comparación de ambos índices con una reconstrucción tras 200 mutaciones mixtas y sumar las suites de componentes al comando de pruebas frontend. [SC-001, FR-006]
+- [ ] T014 [US4] Ejecutar las suites y el recorrido de escritorio en Windows y Linux. Registrar comandos, plataformas, resultados y cualquier paso pendiente. [SC-002, SC-003]
+- [ ] T015 [P] [US5] Preparar el fixture determinista y el protocolo de medición. Registrar comparador, versión, configuración y cómo se miden arranque y memoria. Puede empezar tras T001. [FR-007]
+- [ ] T016 [US5] Medir el núcleo y los builds de distribución, comparar contra los objetivos de 004 y publicar el comparativo de escritorio junto con los datos y pasos de reproducción. Depende de T014 y T015. [SC-004]
+
+## Dependencias
+
+T003–T005 establecen el servicio base. T006–T008 requieren ese servicio y T007 depende de la decisión de T002. T009–T012 conectan el servicio y la UI. T013–T014 verifican el conjunto. Un paso no ejecutado se registra como pendiente en la evidencia de QA.
