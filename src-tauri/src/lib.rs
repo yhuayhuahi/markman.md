@@ -2,6 +2,7 @@
 
 use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use vault_core::domain::{ExternalChangeEvent, VaultError};
 use vault_core::service::VaultService;
@@ -23,18 +24,41 @@ fn forward_vault_events<R: Runtime>(
 ) {
     std::thread::spawn(move || {
         for event in events {
-            let state = app.state::<AppState>();
-            let Ok(mut service) = state.0.lock() else { return };
-            match service.reconcile_external_change(generation, &event) {
-                Ok(true) => {
-                    // Queue the event before another command can replace this vault.
-                    let _ = app.emit(VAULT_CHANGED_EVENT, event);
-                }
+            let result = retry_reconciliation(
+                || {
+                    let state = app.state::<AppState>();
+                    let Ok(mut service) = state.0.lock() else { return Ok(false) };
+                    let active = service.reconcile_external_change(generation, &event)?;
+                    if active {
+                        // Queue the event before another command can replace this vault.
+                        let _ = app.emit(VAULT_CHANGED_EVENT, &event);
+                    }
+                    Ok(active)
+                },
+                std::thread::sleep,
+            );
+            match result {
+                Ok(true) => {}
                 Ok(false) => return,
-                Err(error) => eprintln!("Could not process vault change: {error}"),
+                Err(error) => eprintln!("Could not reconcile vault change {event:?}: {error}"),
             }
         }
     });
+}
+
+// Keep the event at the head of the queue. The attempt owns the service lock,
+// so commands and vault switches can proceed during the wait.
+fn retry_reconciliation(
+    mut attempt: impl FnMut() -> Result<bool, VaultError>,
+    mut wait: impl FnMut(Duration),
+) -> Result<bool, VaultError> {
+    for delay in [50, 150, 300].map(Duration::from_millis) {
+        match attempt() {
+            Err(VaultError::IoError(_)) => wait(delay),
+            result => return result,
+        }
+    }
+    attempt()
 }
 
 mod commands {
@@ -143,4 +167,62 @@ pub fn run() {
             commands::buscar_notas,
         ])
         .run(tauri::generate_context!());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, VaultError, retry_reconciliation};
+
+    #[test]
+    fn retries_transient_io_and_stops_after_success() {
+        let mut attempts = 0;
+        let mut waits = Vec::new();
+        let result = retry_reconciliation(
+            || {
+                attempts += 1;
+                if attempts < 3 {
+                    return Err(VaultError::IoError("temporarily unreadable".into()));
+                }
+                Ok(true)
+            },
+            |delay| waits.push(delay),
+        );
+        assert_eq!(result, Ok(true));
+        assert_eq!(attempts, 3);
+        assert_eq!(waits, [Duration::from_millis(50), Duration::from_millis(150)]);
+    }
+
+    #[test]
+    fn stops_retrying_if_the_vault_session_changes() {
+        let mut attempts = 0;
+        let result = retry_reconciliation(
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    Err(VaultError::IoError("temporarily unreadable".into()))
+                } else {
+                    Ok(false)
+                }
+            },
+            |_| {},
+        );
+        assert_eq!(result, Ok(false));
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn bounds_retries_and_does_not_retry_other_errors() {
+        let mut waits = Vec::new();
+        let error = VaultError::IoError("unreadable".into());
+        let result = retry_reconciliation(|| Err(error.clone()), |delay| waits.push(delay));
+        assert_eq!(result, Err(error));
+        assert_eq!(waits.len(), 3);
+
+        let error = VaultError::PathTraversal("outside.md".into());
+        let result = retry_reconciliation(
+            || Err(error.clone()),
+            |_| panic!("non-transient error was retried"),
+        );
+        assert_eq!(result, Err(error));
+    }
 }

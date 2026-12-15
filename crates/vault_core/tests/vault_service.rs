@@ -163,3 +163,30 @@ fn incremental_indexes_match_disk_rebuild_after_200_mixed_mutations() {
         }
     }
 }
+
+#[test]
+fn a_failed_reconciliation_can_recover_the_same_event() {
+    use vault_core::domain::ExternalChangeEvent;
+
+    let vault = tempdir().unwrap();
+    let mut service = VaultService::new();
+    service.open_vault(vault.path().to_str().unwrap()).unwrap();
+    let (generation, _events) = service.take_watch_events().unwrap();
+    service.create_note("source.md", "previousword [[target]]").unwrap();
+    let path = vault.path().join("target.md");
+    let event = ExternalChangeEvent::Created { path: "target.md".into() };
+    fs::write(&path, [0xff]).unwrap();
+
+    assert!(matches!(
+        service.reconcile_external_change(generation, &event),
+        Err(VaultError::IoError(_))
+    ));
+    assert_eq!(service.read_note("source.md").unwrap().broken_links, ["target"]);
+    assert!(service.search_notes("recoveredword").unwrap().is_empty());
+
+    fs::write(&path, "# Target\n\nrecoveredword").unwrap();
+    assert!(service.reconcile_external_change(generation, &event).unwrap());
+    assert_eq!(service.search_notes("recoveredword").unwrap()[0].path, "target.md");
+    assert_eq!(service.read_note("target.md").unwrap().backlinks, ["source.md"]);
+    assert!(service.read_note("source.md").unwrap().broken_links.is_empty());
+}
