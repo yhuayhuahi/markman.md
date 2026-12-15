@@ -43,19 +43,33 @@ pub(super) fn is_note_name(name: &str) -> bool {
     name.len() > 3 && name.as_bytes()[name.len() - 3..].eq_ignore_ascii_case(b".md")
 }
 
-/// Turns a caller path into a normalized `a/b/note.md` relative path.
-pub(super) fn normalize(raw: &str) -> Result<String, VaultError> {
+fn parse_segments(raw: &str) -> Result<Vec<String>, VaultError> {
     let unified = raw.trim().replace('\\', "/");
     let has_drive = unified.as_bytes().get(1) == Some(&b':');
     if unified.starts_with('/') || has_drive || unified.split('/').any(|s| s == "..") {
         return Err(VaultError::PathTraversal(raw.into()));
     }
-    let segments: Vec<&str> = unified
+    Ok(unified
         .split('/')
         .filter(|s| !s.is_empty() && *s != ".")
-        .collect();
-    let name = segments.last().copied().unwrap_or_default();
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Turns a caller path into a normalized `a/b/note.md` relative path.
+pub(super) fn normalize(raw: &str) -> Result<String, VaultError> {
+    let segments = parse_segments(raw)?;
+    let name = segments.last().map(String::as_str).unwrap_or_default();
     if !is_note_name(name) || segments.iter().any(|s| is_invalid_segment(s)) {
+        return Err(VaultError::InvalidName(raw.into()));
+    }
+    Ok(segments.join("/"))
+}
+
+/// Turns a caller folder path into a normalized `a/b` relative path.
+pub(super) fn normalize_folder(raw: &str) -> Result<String, VaultError> {
+    let segments = parse_segments(raw)?;
+    if segments.is_empty() || segments.iter().any(|s| is_invalid_segment(s)) {
         return Err(VaultError::InvalidName(raw.into()));
     }
     Ok(segments.join("/"))

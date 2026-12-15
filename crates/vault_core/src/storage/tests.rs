@@ -275,3 +275,206 @@ fn opening_another_vault_stops_the_old_watcher() {
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
     ));
 }
+
+#[test]
+fn config_and_themes_require_open_vault() {
+    let storage = LocalVaultStorage::default();
+    assert!(matches!(storage.read_config(), Err(VaultError::VaultNotOpen(_))));
+    assert!(matches!(
+        storage.save_config(&VaultConfig::default()),
+        Err(VaultError::VaultNotOpen(_))
+    ));
+    assert!(matches!(storage.list_themes(), Err(VaultError::VaultNotOpen(_))));
+}
+
+#[test]
+fn read_config_returns_default_and_preserves_corrupt_json() {
+    let (dir, storage) = vault();
+    assert_eq!(storage.read_config().expect("missing config"), VaultConfig::default());
+    assert!(!dir.path().join(".markman").exists());
+
+    let markman_dir = dir.path().join(".markman");
+    fs::create_dir_all(&markman_dir).expect("mkdir .markman");
+    let config_path = markman_dir.join("config.json");
+    let corrupt = "{ invalid json !!!";
+    fs::write(&config_path, corrupt).expect("write corrupt");
+
+    assert_eq!(storage.read_config().expect("corrupt fallback"), VaultConfig::default());
+    assert_eq!(fs::read_to_string(&config_path).expect("still intact"), corrupt);
+
+    let non_utf8 = [0xff_u8, 0xfe, 0x00, 0x01];
+    fs::write(&config_path, non_utf8).expect("write non-utf8");
+    assert_eq!(storage.read_config().expect("non-utf8 fallback"), VaultConfig::default());
+    assert_eq!(fs::read(&config_path).expect("non-utf8 still intact"), non_utf8);
+}
+
+#[test]
+fn save_config_persists_atomically_and_never_emits_watcher_events() {
+    let (dir, mut storage) = vault();
+    let events = storage.watch_events().expect("watch");
+
+    let desired = VaultConfig {
+        font_family: "  JetBrains Mono, monospace  ".into(),
+        font_size: 18,
+        theme_id: " paper-light ".into(),
+        layout_widths: crate::domain::LayoutWidths {
+            left: 20,
+            center: 60,
+            right: 20,
+        },
+        collapsed_panels: crate::domain::CollapsedPanels {
+            left: true,
+            right: false,
+        },
+        daily_notes_folder: " diario/2026 ".into(),
+        templates_folder: "plantillas".into(),
+    };
+
+    let saved = storage.save_config(&desired).expect("save config");
+    assert_eq!(saved.font_family, "JetBrains Mono, monospace");
+    assert_eq!(saved.theme_id, "paper-light");
+    assert_eq!(saved.daily_notes_folder, "diario/2026");
+    assert_eq!(storage.read_config().expect("read saved"), saved);
+
+    let leftovers: Vec<_> = fs::read_dir(dir.path().join(".markman"))
+        .expect("read .markman")
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name != "config.json" || name.ends_with(".tmp")
+        })
+        .collect();
+    assert!(leftovers.is_empty());
+    assert_eq!(drain(&events), []);
+
+    let tree = storage
+        .open_vault(dir.path().to_str().expect("utf-8 path"))
+        .expect("reopen");
+    assert!(!names(&tree).contains(&".markman"));
+}
+
+#[test]
+fn save_config_validates_fields_and_folder_traversal() {
+    let (_dir, storage) = vault();
+    let base = VaultConfig::default();
+
+    let mut bad_font = base.clone();
+    bad_font.font_family = "   ".into();
+    assert!(matches!(storage.save_config(&bad_font), Err(VaultError::InvalidName(_))));
+
+    let mut too_small = base.clone();
+    too_small.font_size = 9;
+    assert!(matches!(storage.save_config(&too_small), Err(VaultError::InvalidName(_))));
+
+    let mut too_large = base.clone();
+    too_large.font_size = 37;
+    assert!(matches!(storage.save_config(&too_large), Err(VaultError::InvalidName(_))));
+
+    let mut min_ok = base.clone();
+    min_ok.font_size = 10;
+    assert!(storage.save_config(&min_ok).is_ok());
+
+    let mut max_ok = base.clone();
+    max_ok.font_size = 36;
+    assert!(storage.save_config(&max_ok).is_ok());
+
+    let mut bad_theme = base.clone();
+    bad_theme.theme_id = " ".into();
+    assert!(matches!(storage.save_config(&bad_theme), Err(VaultError::InvalidName(_))));
+
+    for invalid_folder in ["", "   ", ".oculta", "carpeta/CON"] {
+        let mut cfg = base.clone();
+        cfg.daily_notes_folder = invalid_folder.into();
+        assert!(matches!(storage.save_config(&cfg), Err(VaultError::InvalidName(_))));
+
+        let mut cfg_tpl = base.clone();
+        cfg_tpl.templates_folder = invalid_folder.into();
+        assert!(matches!(storage.save_config(&cfg_tpl), Err(VaultError::InvalidName(_))));
+    }
+
+    for traversal in ["../fuera", "/abs/dir", "C:\\temp"] {
+        let mut cfg = base.clone();
+        cfg.daily_notes_folder = traversal.into();
+        assert!(matches!(storage.save_config(&cfg), Err(VaultError::PathTraversal(_))));
+
+        let mut cfg_tpl = base.clone();
+        cfg_tpl.templates_folder = traversal.into();
+        assert!(matches!(storage.save_config(&cfg_tpl), Err(VaultError::PathTraversal(_))));
+    }
+}
+
+#[test]
+fn list_themes_merges_neutral_presets_and_local_overrides_deterministically() {
+    let (dir, storage) = vault();
+    let presets = storage.list_themes().expect("presets");
+    assert_eq!(
+        presets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["one-dark-pro", "paper-light"]
+    );
+    assert_eq!(
+        presets[0].tokens.get("--md-strong-color").map(String::as_str),
+        Some("inherit")
+    );
+    assert_eq!(
+        presets[1].tokens.get("--md-heading-color").map(String::as_str),
+        Some("inherit")
+    );
+
+    let themes_dir = dir.path().join(".markman/themes");
+    fs::create_dir_all(&themes_dir).expect("mkdir themes");
+    fs::write(
+        themes_dir.join("alpha.json"),
+        r##"{"id":"alpha-custom","name":"Alpha","mode":"dark","tokens":{"--accent":"#ff9900","--md-strong-color":"#ff9900"}}"##,
+    )
+    .expect("write alpha");
+    fs::write(
+        themes_dir.join("override.json"),
+        r##"{"id":"one-dark-pro","name":"Custom Dark Override","mode":"dark","tokens":{"--bg-primary":"#000000"}}"##,
+    )
+    .expect("write override");
+    fs::write(
+        themes_dir.join("empty-id.json"),
+        r##"{"id":"  ","name":"Invalid","mode":"light","tokens":{}}"##,
+    )
+    .expect("write empty id");
+    fs::write(themes_dir.join("corrupt.json"), "{not json").expect("write corrupt");
+
+    let merged = storage.list_themes().expect("merged");
+    assert_eq!(
+        merged.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["alpha-custom", "one-dark-pro", "paper-light"]
+    );
+    assert_eq!(merged[1].name, "Custom Dark Override");
+}
+
+#[cfg(unix)]
+#[test]
+fn markman_symlinks_escaping_vault_are_rejected_or_excluded() {
+    use std::os::unix::fs::symlink;
+
+    let (dir, storage) = vault();
+    let outside = tempfile::tempdir().expect("outside");
+    let outside_json = outside.path().join("secret.json");
+    fs::write(&outside_json, r#"{"id":"evil","name":"Evil","mode":"dark","tokens":{}}"#)
+        .expect("write outside");
+
+    let themes_dir = dir.path().join(".markman/themes");
+    fs::create_dir_all(&themes_dir).expect("mkdir themes");
+    symlink(&outside_json, themes_dir.join("evil.json")).expect("symlink theme");
+
+    let in_vault_outside_markman = dir.path().join("notes-theme.json");
+    fs::write(
+        &in_vault_outside_markman,
+        r#"{"id":"vault-leak","name":"Vault Leak","mode":"dark","tokens":{}}"#,
+    )
+    .expect("write in vault outside markman");
+    symlink(&in_vault_outside_markman, themes_dir.join("vault-leak.json"))
+        .expect("symlink outside markman");
+
+    let themes = storage.list_themes().expect("exclude escaping theme symlinks");
+    assert!(themes.iter().all(|t| t.id != "evil" && t.id != "vault-leak"));
+
+    symlink(&outside_json, dir.path().join(".markman/config.json")).expect("symlink config");
+    assert!(matches!(storage.read_config(), Err(VaultError::PathTraversal(_))));
+}

@@ -2,6 +2,7 @@
 //!
 //! Zero-Collision rule: imports ONLY `crate::domain`.
 
+mod config;
 mod paths;
 mod scan;
 #[cfg(test)]
@@ -18,7 +19,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use notify::RecommendedWatcher;
 
-use crate::domain::{ExternalChangeEvent, VaultError, VaultNode, VaultStorage};
+use crate::domain::{
+    ExternalChangeEvent, ThemeDefinition, VaultConfig, VaultError, VaultNode, VaultStorage,
+};
 use paths::{io_error, normalize, resolve};
 use scan::{Snapshot, Stamp};
 
@@ -269,5 +272,20 @@ impl VaultStorage for LocalVaultStorage {
         let (watcher, receiver) = watcher::start(vault.root.clone(), Arc::clone(&vault.known))?;
         self.watcher = Some(watcher);
         Ok(receiver)
+    }
+
+    fn read_config(&self) -> Result<VaultConfig, VaultError> {
+        let vault = self.vault()?;
+        config::read_config(&vault.root)
+    }
+
+    fn save_config(&self, config: &VaultConfig) -> Result<VaultConfig, VaultError> {
+        let vault = self.vault()?;
+        config::save_config(&vault.root, config)
+    }
+
+    fn list_themes(&self) -> Result<Vec<ThemeDefinition>, VaultError> {
+        let vault = self.vault()?;
+        config::list_themes(&vault.root)
     }
 }
