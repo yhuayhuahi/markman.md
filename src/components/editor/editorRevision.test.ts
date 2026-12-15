@@ -87,3 +87,47 @@ test("a late external reload preserves edits made while the read was pending", a
     controller.dispose();
   }
 });
+
+test("second external change during conflict resolution prompts resolution again", async () => {
+  let current = document("v1");
+  let step = 0;
+  const ipc: Pick<VaultIpcClient, "leer_nota" | "guardar_nota"> = {
+    async leer_nota() {
+      return current;
+    },
+    async guardar_nota(_path, content, expectedRevision) {
+      step += 1;
+      if (step === 1) {
+        // First autosave hits conflict against v2 on disk.
+        current = document("v2");
+      } else if (step === 2) {
+        // After keep-mine reads v2, disk advances to v3 before guardar_nota completes.
+        current = document("v3");
+      }
+      if (current.revision !== expectedRevision) {
+        throw { code: "Conflict", message: "note.md" };
+      }
+      current = document(content);
+      return current;
+    },
+  };
+  const controller = new EditorSessionController({
+    ipc: ipc as VaultIpcClient,
+    defaultViewMode: "edit",
+  });
+  try {
+    await controller.openNote("note.md");
+    controller.updateDraft("my draft");
+    current = document("v2");
+    assert.equal(await controller.flushSave(), false);
+    assert.deepEqual(controller.getState().conflict, { kind: "modified", path: "note.md" });
+
+    // Explicit keep-mine encounters v3 on disk and must re-prompt conflict, preserving draft.
+    await controller.resolveConflictKeepMine();
+    assert.deepEqual(controller.getState().conflict, { kind: "modified", path: "note.md" });
+    assert.equal(controller.getState().draftContent, "my draft");
+    assert.equal(current.content, "v3");
+  } finally {
+    controller.dispose();
+  }
+});

@@ -14,6 +14,7 @@ Represents a complete Markdown note for editing and reading.
 | `path` | `String` | `string` | Relative normalized path ending in `.md` (e.g. `"projects/alpha.md"`). |
 | `title` | `String` | `string` | Display title (derived from filename without `.md` or H1). |
 | `content` | `String` | `string` | Raw UTF-8 Markdown source. |
+| `revision` | `String` | `string` | Opaque content revision to send with `guardar_nota`. |
 | `html` | `String` | `string` | Sanitized rendered HTML for preview/reading. |
 | `backlinks` | `Vec<String>` | `string[]` | Normalized relative paths of notes linking to this note. |
 | `broken_links` | `Vec<String>` | `string[]` | Unresolved `[[wikilink]]` targets referenced by this note. |
@@ -60,6 +61,7 @@ Serialized uniformly as `{ "code": VaultErrorCode, "message": string }`.
 | `InvalidName` | Empty name, missing `.md` extension, or OS-disallowed filename characters. |
 | `VaultNotOpen` | Command requiring an active vault (`leer_nota`, `guardar_nota`, `crear_nota`, `eliminar_nota`, `renombrar_nota`, `buscar_notas`) invoked before `abrir_boveda`. |
 | `IoError` | Filesystem read/write/sync/encoding failure or unexpected I/O error. |
+| `Conflict` | `guardar_nota` detected that the note revision on disk changed since it was last read. |
 
 ## 3. State & Validation Rules
 
