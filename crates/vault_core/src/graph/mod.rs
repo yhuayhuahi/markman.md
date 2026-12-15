@@ -6,9 +6,12 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::cmp::Ordering;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use crate::domain::LinkGraph;
+use crate::domain::{
+    GraphEdge, GraphEdgeKind, GraphNode, GraphNodeKind, GraphQuery, LinkGraph, VaultGraphSnapshot,
+};
 
 /// Comparison key: case, outer spaces, `\` and the `.md` suffix are ignored.
 fn normalize(path: &str) -> String {
@@ -22,6 +25,78 @@ fn normalize(path: &str) -> String {
 
 fn base_name(key: &str) -> &str {
     key.rsplit('/').next().unwrap_or(key)
+}
+
+fn normalize_tag(tag: &str) -> String {
+    tag.trim().trim_start_matches('#').trim().to_lowercase()
+}
+
+fn note_label(path: &str) -> String {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    if file_name.to_ascii_lowercase().ends_with(".md") {
+        file_name[..file_name.len() - 3].to_string()
+    } else {
+        file_name.to_string()
+    }
+}
+
+fn edge_kind_rank(kind: GraphEdgeKind) -> u8 {
+    match kind {
+        GraphEdgeKind::Tag => 0,
+        GraphEdgeKind::Wikilink => 1,
+    }
+}
+
+/// Borrowed graph node reference avoiding heap allocations during snapshot assembly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum NodeRef<'a> {
+    Note(&'a str),
+    Tag(&'a str),
+}
+
+fn cmp_tag_id_with_str(tag: &str, other: &str) -> Ordering {
+    let other_bytes = other.as_bytes();
+    let prefix: &[u8] = b"tag:";
+    match prefix.cmp(&other_bytes[..other_bytes.len().min(prefix.len())]) {
+        Ordering::Equal => {
+            if other_bytes.len() < prefix.len() {
+                Ordering::Greater
+            } else {
+                tag.as_bytes().cmp(&other_bytes[prefix.len()..])
+            }
+        }
+        ord => ord,
+    }
+}
+
+impl Ord for NodeRef<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (*self, *other) {
+            (Self::Note(a), Self::Note(b)) => a.cmp(b),
+            (Self::Tag(a), Self::Tag(b)) => a.cmp(b),
+            (Self::Tag(a), Self::Note(b)) => {
+                cmp_tag_id_with_str(a, b).then(Ordering::Greater)
+            }
+            (Self::Note(a), Self::Tag(b)) => {
+                cmp_tag_id_with_str(b, a).reverse().then(Ordering::Less)
+            }
+        }
+    }
+}
+
+impl PartialOrd for NodeRef<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl NodeRef<'_> {
+    fn into_id(self) -> String {
+        match self {
+            Self::Note(path) => path.to_string(),
+            Self::Tag(tag) => format!("tag:{tag}"),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -40,6 +115,10 @@ pub struct MemoryLinkGraph {
     outgoing: HashMap<String, Vec<Target>>,
     /// Target key to the notes that reference it.
     referrers: HashMap<String, BTreeSet<String>>,
+    /// Normalized tags associated with each note.
+    note_tags: HashMap<String, BTreeSet<String>>,
+    /// Active note paths referencing each normalized tag (never empty).
+    tag_notes: HashMap<String, BTreeSet<String>>,
 }
 
 impl MemoryLinkGraph {
@@ -117,6 +196,33 @@ impl MemoryLinkGraph {
         }
         targets
     }
+
+    fn clear_note_tags(&mut self, path: &str) {
+        if let Some(tags) = self.note_tags.remove(path) {
+            for tag in tags {
+                if let Some(notes) = self.tag_notes.get_mut(&tag) {
+                    notes.remove(path);
+                    if notes.is_empty() {
+                        self.tag_notes.remove(&tag);
+                    }
+                }
+            }
+        }
+    }
+
+    fn set_note_tags(&mut self, path: &str, tags: BTreeSet<String>) {
+        self.clear_note_tags(path);
+        if tags.is_empty() {
+            return;
+        }
+        for tag in &tags {
+            self.tag_notes
+                .entry(tag.clone())
+                .or_default()
+                .insert(path.to_string());
+        }
+        self.note_tags.insert(path.to_string(), tags);
+    }
 }
 
 impl LinkGraph for MemoryLinkGraph {
@@ -141,6 +247,7 @@ impl LinkGraph for MemoryLinkGraph {
 
     fn remove_note(&mut self, path: &str) {
         self.clear_targets(path);
+        self.clear_note_tags(path);
         self.remove_path(path);
     }
 
@@ -153,9 +260,12 @@ impl LinkGraph for MemoryLinkGraph {
             .into_iter()
             .map(|target| target.raw)
             .collect();
+        let tags = self.note_tags.get(old_path).cloned().unwrap_or_default();
+        self.clear_note_tags(old_path);
         self.remove_path(old_path);
         self.add_path(new_path);
         self.set_targets(new_path, &targets);
+        self.set_note_tags(new_path, tags);
     }
 
     /// Sorted, without duplicates and without the note itself.
@@ -191,5 +301,154 @@ impl LinkGraph for MemoryLinkGraph {
             .collect();
         broken.sort();
         broken
+    }
+
+    fn upsert_note_tags(&mut self, path: &str, tags: &[String]) {
+        let normalized: BTreeSet<String> = tags
+            .iter()
+            .map(|tag| normalize_tag(tag))
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        self.set_note_tags(path, normalized);
+    }
+
+    fn snapshot(&self, query: &GraphQuery) -> VaultGraphSnapshot {
+        if let Some(center) = query.center_path.as_deref()
+            && !self.paths.contains(center)
+        {
+            return VaultGraphSnapshot::default();
+        }
+
+        // Deduplicate and deterministically order edges by (source, target_id, kind_rank)
+        // using borrowed references to avoid intermediate String allocations.
+        let estimated_edges = self.outgoing.len() * 4
+            + if query.include_tags {
+                self.note_tags.len() * 2
+            } else {
+                0
+            };
+        let mut edge_list: Vec<(&str, NodeRef<'_>, u8)> = Vec::with_capacity(estimated_edges);
+        for source in &self.paths {
+            let source_str = source.as_str();
+            if let Some(targets) = self.outgoing.get(source_str) {
+                for target in targets {
+                    if let Some(dest) = self.resolve(&target.key)
+                        && dest != source_str
+                    {
+                        edge_list.push((
+                            source_str,
+                            NodeRef::Note(dest),
+                            edge_kind_rank(GraphEdgeKind::Wikilink),
+                        ));
+                    }
+                }
+            }
+            if query.include_tags
+                && let Some(tags) = self.note_tags.get(source_str)
+            {
+                for tag in tags {
+                    edge_list.push((
+                        source_str,
+                        NodeRef::Tag(tag.as_str()),
+                        edge_kind_rank(GraphEdgeKind::Tag),
+                    ));
+                }
+            }
+        }
+        edge_list.sort_unstable();
+        edge_list.dedup();
+
+        let (mut node_refs, filtered_edges): (Vec<NodeRef<'_>>, Vec<(&str, NodeRef<'_>, u8)>) =
+            if let Some(center) = query.center_path.as_deref() {
+                let center_ref = NodeRef::Note(self.paths.get(center).map_or(center, String::as_str));
+                let mut adj: HashMap<NodeRef<'_>, Vec<NodeRef<'_>>> = HashMap::new();
+                for &(src, dst, _) in &edge_list {
+                    let src_ref = NodeRef::Note(src);
+                    adj.entry(src_ref).or_default().push(dst);
+                    adj.entry(dst).or_default().push(src_ref);
+                }
+
+                let mut visited: HashSet<NodeRef<'_>> = HashSet::new();
+                let mut queue: VecDeque<(NodeRef<'_>, usize)> = VecDeque::new();
+                visited.insert(center_ref);
+                queue.push_back((center_ref, 0));
+
+                while let Some((node_ref, dist)) = queue.pop_front() {
+                    if dist >= usize::from(query.depth) {
+                        continue;
+                    }
+                    if let Some(neighbors) = adj.get(&node_ref) {
+                        for &nb in neighbors {
+                            if visited.insert(nb) {
+                                queue.push_back((nb, dist + 1));
+                            }
+                        }
+                    }
+                }
+
+                let kept_edges = edge_list
+                    .into_iter()
+                    .filter(|&(src, dst, _)| {
+                        visited.contains(&NodeRef::Note(src)) && visited.contains(&dst)
+                    })
+                    .collect();
+                let nodes: Vec<NodeRef<'_>> = visited.into_iter().collect();
+                (nodes, kept_edges)
+            } else {
+                let mut nodes: Vec<NodeRef<'_>> = Vec::with_capacity(
+                    self.paths.len() + if query.include_tags { self.tag_notes.len() } else { 0 },
+                );
+                for path in &self.paths {
+                    nodes.push(NodeRef::Note(path.as_str()));
+                }
+                if query.include_tags {
+                    for (tag, notes) in &self.tag_notes {
+                        if notes.iter().any(|n| self.paths.contains(n)) {
+                            nodes.push(NodeRef::Tag(tag.as_str()));
+                        }
+                    }
+                }
+                (nodes, edge_list)
+            };
+
+        node_refs.sort_unstable();
+
+        let mut degrees: HashMap<NodeRef<'_>, usize> = HashMap::with_capacity(node_refs.len());
+        let mut edges: Vec<GraphEdge> = Vec::with_capacity(filtered_edges.len());
+        for (source, target, rank) in filtered_edges {
+            *degrees.entry(NodeRef::Note(source)).or_default() += 1;
+            *degrees.entry(target).or_default() += 1;
+            let kind = if rank == edge_kind_rank(GraphEdgeKind::Tag) {
+                GraphEdgeKind::Tag
+            } else {
+                GraphEdgeKind::Wikilink
+            };
+            edges.push(GraphEdge {
+                source: source.to_string(),
+                target: target.into_id(),
+                kind,
+            });
+        }
+
+        let nodes = node_refs
+            .into_iter()
+            .map(|node_ref| {
+                let degree = degrees.get(&node_ref).copied().unwrap_or(0);
+                let (id, label, kind) = match node_ref {
+                    NodeRef::Note(path) => (path.to_string(), note_label(path), GraphNodeKind::Note),
+                    NodeRef::Tag(tag) => {
+                        (format!("tag:{tag}"), format!("#{tag}"), GraphNodeKind::Tag)
+                    }
+                };
+                GraphNode {
+                    id,
+                    label,
+                    kind,
+                    degree,
+                }
+            })
+            .collect();
+
+        VaultGraphSnapshot { nodes, edges }
     }
 }
