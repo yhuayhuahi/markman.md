@@ -2,11 +2,14 @@
 //!
 //! Zero-Collision rule: imports ONLY `crate::domain`.
 
+mod frontmatter;
 mod syntax;
+mod tags;
 
-use crate::domain::WikiLinkParser;
+use crate::domain::{PropertyValue, WikiLinkParser};
+use std::collections::BTreeMap;
 pub use syntax::WikiLinkRef;
-use syntax::{Catalog, find_wikilinks};
+use syntax::{Catalog, find_wikilinks, strip_frontmatter};
 
 #[derive(Debug, Default)]
 pub struct PureWikiLinkParser;
@@ -34,6 +37,19 @@ impl WikiLinkParser for PureWikiLinkParser {
         Catalog::new(existing_paths)
             .resolve(target)
             .map(str::to_string)
+    }
+
+    fn extract_properties(&self, markdown: &str) -> BTreeMap<String, PropertyValue> {
+        let split = strip_frontmatter(markdown);
+        match split.frontmatter {
+            Some(yaml) => frontmatter::parse_frontmatter(yaml),
+            None => BTreeMap::new(),
+        }
+    }
+
+    fn extract_tags(&self, markdown: &str) -> Vec<String> {
+        let properties = self.extract_properties(markdown);
+        tags::extract_tags(markdown, &properties)
     }
 }
 
@@ -170,5 +186,106 @@ mod tests {
         assert_eq!(resolve("b/nota", &paths), None);
         assert_eq!(resolve("../nota", &paths), None);
         assert_eq!(resolve("", &paths), None);
+    }
+
+    #[test]
+    fn skips_closed_yaml_frontmatter_when_extracting_wikilinks() {
+        let closed = "---\nrelated: \"[[en-frontmatter]]\"\n---\nTexto con [[en-cuerpo]].\n";
+        assert_eq!(targets(closed), vec!["en-cuerpo"]);
+
+        let unclosed = "---\nrelated: [[sin-cierre]]\nTexto [[normal]].\n";
+        assert_eq!(targets(unclosed), vec!["sin-cierre", "normal"]);
+    }
+
+    #[test]
+    fn extracts_yaml_properties_with_coercion_and_error_tolerance() {
+        let md = "\
+---
+title: \"Markman v2\"
+draft: false
+version: 2.5
+empty_val: null
+tilde_val: ~
+mixed_list: [\"uno\", 42, true, null]
+block_list:
+  - alpha
+  - 99
+meta:
+  author: Ana
+  year: 2026
+---
+Cuerpo";
+        let props = PureWikiLinkParser.extract_properties(md);
+        assert_eq!(
+            props.get("title"),
+            Some(&PropertyValue::String("Markman v2".to_string()))
+        );
+        assert_eq!(props.get("draft"), Some(&PropertyValue::Bool(false)));
+        assert_eq!(props.get("version"), Some(&PropertyValue::Number(2.5)));
+        assert!(!props.contains_key("empty_val"));
+        assert!(!props.contains_key("tilde_val"));
+        assert_eq!(
+            props.get("mixed_list"),
+            Some(&PropertyValue::List(vec![
+                "uno".to_string(),
+                "42".to_string(),
+                "true".to_string()
+            ]))
+        );
+        assert_eq!(
+            props.get("block_list"),
+            Some(&PropertyValue::List(vec![
+                "alpha".to_string(),
+                "99".to_string()
+            ]))
+        );
+        assert_eq!(
+            props.get("meta"),
+            Some(&PropertyValue::String("{author: Ana, year: 2026}".to_string()))
+        );
+
+        // Invalid YAML -> empty map
+        let invalid = "---\n: sin_clave\n  mal_indentado\n---\nCuerpo";
+        assert!(PureWikiLinkParser.extract_properties(invalid).is_empty());
+
+        // Unclosed YAML -> empty map
+        let unclosed = "---\ntitle: Sin cierre\nCuerpo";
+        assert!(PureWikiLinkParser.extract_properties(unclosed).is_empty());
+
+        // Closing with `...` is valid
+        let dots = "---\nstatus: ok\n...\nCuerpo";
+        assert_eq!(
+            PureWikiLinkParser.extract_properties(dots).get("status"),
+            Some(&PropertyValue::String("ok".to_string()))
+        );
+    }
+
+    #[test]
+    fn extracts_deduplicated_sorted_tags_excluding_code_urls_and_numbers() {
+        let md = "\
+---
+tags: [\"Rust\", \"#UI/Tema\", 2026]
+tag: \"notas, Árbol\"
+---
+Texto con #Rust #proyecto/v2 #123 #99-01 y palabra#no_tag.
+También `#en_codigo` y `https://ejemplo.com/ruta#ancla` y [link](https://a.com/#frag).
+```rust
+let x = \"#en_bloque\";
+```
+Final con #añejo y #a_b.
+";
+        let tags = PureWikiLinkParser.extract_tags(md);
+        assert_eq!(
+            tags,
+            vec![
+                "a_b",
+                "añejo",
+                "notas",
+                "proyecto/v2",
+                "rust",
+                "ui/tema",
+                "árbol",
+            ]
+        );
     }
 }
