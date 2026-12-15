@@ -1,10 +1,11 @@
 //! Coordinates storage, Markdown, links and search for the active vault.
 
+use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
 
 use crate::domain::{
-    ExternalChangeEvent,
-    LinkGraph, MarkdownRenderer, NoteDocument, SearchHit, SearchIndex, VaultError, VaultNode,
+    ExternalChangeEvent, GraphQuery, LinkGraph, MarkdownRenderer, NoteDocument, SearchHit,
+    SearchIndex, ThemeDefinition, VaultConfig, VaultError, VaultGraphSnapshot, VaultNode,
     VaultStorage, WikiLinkParser,
 };
 use crate::graph::MemoryLinkGraph;
@@ -211,6 +212,34 @@ impl VaultService {
         Ok(self.search.search(query))
     }
 
+    pub fn read_config(&self) -> Result<VaultConfig, VaultError> {
+        self.paths
+            .as_ref()
+            .ok_or_else(|| VaultError::VaultNotOpen("No vault is currently open".into()))?;
+        self.storage.read_config()
+    }
+
+    pub fn save_config(&self, config: &VaultConfig) -> Result<VaultConfig, VaultError> {
+        self.paths
+            .as_ref()
+            .ok_or_else(|| VaultError::VaultNotOpen("No vault is currently open".into()))?;
+        self.storage.save_config(config)
+    }
+
+    pub fn list_themes(&self) -> Result<Vec<ThemeDefinition>, VaultError> {
+        self.paths
+            .as_ref()
+            .ok_or_else(|| VaultError::VaultNotOpen("No vault is currently open".into()))?;
+        self.storage.list_themes()
+    }
+
+    pub fn get_graph(&self, query: GraphQuery) -> Result<VaultGraphSnapshot, VaultError> {
+        self.paths
+            .as_ref()
+            .ok_or_else(|| VaultError::VaultNotOpen("No vault is currently open".into()))?;
+        Ok(self.graph.snapshot(&query))
+    }
+
     fn index_note(&mut self, path: &str, content: &str) {
         if let Some(paths) = &mut self.paths
             && let Err(index) = paths.binary_search_by(|known| known.as_str().cmp(path))
@@ -237,6 +266,8 @@ impl VaultService {
             title: note_title(&path, &content),
             html: self.preview_markdown(&content),
             revision: note_revision(&content),
+            properties: BTreeMap::new(),
+            tags: Vec::new(),
             backlinks: self.graph.backlinks_for(&path),
             broken_links: self.graph.broken_links_for(&path),
             path,

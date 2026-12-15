@@ -11,6 +11,8 @@ function document(content: string): NoteDocument {
     content,
     revision: content,
     html: "",
+    properties: {},
+    tags: [],
     backlinks: [],
     broken_links: [],
   };

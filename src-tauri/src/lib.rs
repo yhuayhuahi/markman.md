@@ -69,7 +69,10 @@ fn retry_reconciliation(
 
 mod commands {
     use tauri::{AppHandle, State};
-    use vault_core::domain::{NoteDocument, SearchHit, VaultError, VaultNode};
+    use vault_core::domain::{
+        GraphQuery, NoteDocument, SearchHit, ThemeDefinition, VaultConfig, VaultError,
+        VaultGraphSnapshot, VaultNode,
+    };
 
     use crate::{AppState, forward_vault_events, lock_error};
 
@@ -150,11 +153,48 @@ mod commands {
         let svc = state.0.lock().map_err(|_| lock_error())?;
         svc.search_notes(&query)
     }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub fn leer_config(state: State<'_, AppState>) -> Result<VaultConfig, VaultError> {
+        let svc = state.0.lock().map_err(|_| lock_error())?;
+        svc.read_config()
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub fn guardar_config(
+        state: State<'_, AppState>,
+        config: VaultConfig,
+    ) -> Result<VaultConfig, VaultError> {
+        let svc = state.0.lock().map_err(|_| lock_error())?;
+        svc.save_config(&config)
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub fn listar_temas(state: State<'_, AppState>) -> Result<Vec<ThemeDefinition>, VaultError> {
+        let svc = state.0.lock().map_err(|_| lock_error())?;
+        svc.list_themes()
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub fn obtener_grafo(
+        state: State<'_, AppState>,
+        include_tags: Option<bool>,
+        center_path: Option<String>,
+        depth: Option<u8>,
+    ) -> Result<VaultGraphSnapshot, VaultError> {
+        let svc = state.0.lock().map_err(|_| lock_error())?;
+        let query = GraphQuery {
+            include_tags: include_tags.unwrap_or(true),
+            center_path,
+            depth: depth.unwrap_or(1),
+        };
+        svc.get_graph(query)
+    }
 }
 
 pub use commands::{
-    abrir_boveda, buscar_notas, crear_nota, eliminar_nota, guardar_nota, leer_nota,
-    previsualizar_md, renombrar_nota,
+    abrir_boveda, buscar_notas, crear_nota, eliminar_nota, guardar_config, guardar_nota,
+    leer_config, leer_nota, listar_temas, obtener_grafo, previsualizar_md, renombrar_nota,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -171,6 +211,10 @@ pub fn run() {
             commands::renombrar_nota,
             commands::previsualizar_md,
             commands::buscar_notas,
+            commands::leer_config,
+            commands::guardar_config,
+            commands::listar_temas,
+            commands::obtener_grafo,
         ])
         .run(tauri::generate_context!());
 }

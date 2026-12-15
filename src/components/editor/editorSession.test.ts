@@ -183,6 +183,8 @@ test("US2: out-of-order async responses never overwrite newer draftContent or re
     content: "# V1",
     html: "<h1>V1</h1>",
     revision: "# V1",
+    properties: {},
+    tags: [],
     backlinks: [],
     broken_links: [],
   });

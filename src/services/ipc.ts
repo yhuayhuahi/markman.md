@@ -5,10 +5,17 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { isVaultError } from "../types/contracts.ts";
 import type {
   ExternalChangeEvent,
+  GraphEdge,
+  GraphNode,
+  GraphQuery,
   NoteDocument,
+  PropertyValue,
   SearchHit,
+  ThemeDefinition,
+  VaultConfig,
   VaultError,
   VaultErrorCode,
+  VaultGraphSnapshot,
   VaultNode,
 } from "../types/contracts.ts";
 
@@ -21,6 +28,10 @@ export interface VaultIpcClient {
   renombrar_nota(old_path: string, new_path: string): Promise<NoteDocument>;
   previsualizar_md(content: string): Promise<string>;
   buscar_notas(query: string): Promise<SearchHit[]>;
+  leer_config(): Promise<VaultConfig>;
+  guardar_config(config: VaultConfig): Promise<VaultConfig>;
+  listar_temas(): Promise<ThemeDefinition[]>;
+  obtener_grafo(query?: GraphQuery): Promise<VaultGraphSnapshot>;
   subscribeVaultChanged(
     handler: (event: ExternalChangeEvent) => void,
   ): Promise<() => void>;
@@ -35,7 +46,7 @@ function makeError(code: VaultErrorCode, message: string): VaultError {
   return { code, message };
 }
 
-function validateVaultPath(rawPath: string): string {
+function assertSafeRelativePath(rawPath: string): string {
   const normalized = rawPath.replaceAll("\\", "/").trim();
   if (
     normalized.startsWith("/") ||
@@ -44,6 +55,11 @@ function validateVaultPath(rawPath: string): string {
   ) {
     throw makeError("PathTraversal", `Path escapes vault root: ${rawPath}`);
   }
+  return normalized;
+}
+
+function validateVaultPath(rawPath: string): string {
+  const normalized = assertSafeRelativePath(rawPath);
   if (
     normalized.length === 0 ||
     !normalized.endsWith(".md") ||
@@ -52,6 +68,14 @@ function validateVaultPath(rawPath: string): string {
     normalized === ".md"
   ) {
     throw makeError("InvalidName", `Invalid note name: ${rawPath}`);
+  }
+  return normalized;
+}
+
+function validateConfigFolder(rawFolder: string): string {
+  const normalized = assertSafeRelativePath(rawFolder);
+  if (normalized.length === 0 || /[<>:"|?*\x00-\x1f]/.test(normalized)) {
+    throw makeError("InvalidName", `Invalid config folder: ${rawFolder}`);
   }
   return normalized;
 }
@@ -107,6 +131,101 @@ function renderSimpleHtml(content: string): string {
     .join("\n");
 }
 
+function extractMockProperties(content: string): Record<string, PropertyValue> {
+  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) return {};
+  const props: Record<string, PropertyValue> = {};
+  for (const rawLine of match[1].split(/\r?\n/)) {
+    const colonIdx = rawLine.indexOf(":");
+    if (colonIdx <= 0) continue;
+    const key = rawLine.slice(0, colonIdx).trim();
+    const rawVal = rawLine.slice(colonIdx + 1).trim();
+    if (!key || rawVal.length === 0) continue;
+    if (rawVal === "true" || rawVal === "false") {
+      props[key] = rawVal === "true";
+    } else if (/^-?\d+(\.\d+)?$/.test(rawVal)) {
+      props[key] = Number(rawVal);
+    } else if (rawVal.startsWith("[") && rawVal.endsWith("]")) {
+      props[key] = rawVal
+        .slice(1, -1)
+        .split(",")
+        .map((item) => item.trim().replace(/^["']|["']$/g, ""))
+        .filter(Boolean);
+    } else {
+      props[key] = rawVal.replace(/^["']|["']$/g, "");
+    }
+  }
+  return props;
+}
+
+function extractMockTags(content: string, properties: Record<string, PropertyValue>): string[] {
+  const tags = new Set<string>();
+  const propTags = properties.tags;
+  if (Array.isArray(propTags)) {
+    for (const t of propTags) tags.add(t.replace(/^#/, "").toLowerCase());
+  }
+  const stripped = content
+    .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "")
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/`[^`]*`/g, "");
+  const regex = /(?:^|\s)#([a-zA-Z0-9_-]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(stripped)) !== null) {
+    tags.add(match[1].toLowerCase());
+  }
+  return [...tags].sort();
+}
+
+function defaultVaultConfig(): VaultConfig {
+  return {
+    font_family: "Inter, system-ui, sans-serif",
+    font_size: 16,
+    theme_id: "one-dark-pro",
+    layout_widths: { left: 25, center: 50, right: 25 },
+    collapsed_panels: { left: false, right: false },
+    daily_notes_folder: "diario",
+    templates_folder: "templates",
+  };
+}
+
+function builtInMockThemes(): ThemeDefinition[] {
+  return [
+    {
+      id: "one-dark-pro",
+      name: "One Dark Pro",
+      mode: "dark",
+      tokens: {
+        "--mm-bg-base": "#1e222a",
+        "--mm-bg-surface": "#282c34",
+        "--mm-text-primary": "#abb2bf",
+        "--mm-accent": "#61afef",
+      },
+    },
+    {
+      id: "gemini-dark",
+      name: "Gemini Dark",
+      mode: "dark",
+      tokens: {
+        "--mm-bg-base": "#131314",
+        "--mm-bg-surface": "#1e1f20",
+        "--mm-text-primary": "#e3e3e3",
+        "--mm-accent": "#8ab4f8",
+      },
+    },
+    {
+      id: "light-clean",
+      name: "Light Clean",
+      mode: "light",
+      tokens: {
+        "--mm-bg-base": "#ffffff",
+        "--mm-bg-surface": "#f5f6f8",
+        "--mm-text-primary": "#1f2328",
+        "--mm-accent": "#0969da",
+      },
+    },
+  ];
+}
+
 function buildInitialNotes(): Map<string, MockNoteRecord> {
   return new Map<string, MockNoteRecord>([
     [
@@ -114,7 +233,7 @@ function buildInitialNotes(): Map<string, MockNoteRecord> {
       {
         path: "index.md",
         content:
-          "# Inicio de Bóveda\nBienvenido a [[projects/alpha|Proyecto Alpha]] y [[ideas/roadmap]].\nReferencia pendiente: [[nota-inexistente]].",
+          "---\nstatus: active\npriority: 1\ndraft: false\ntags: [arquitectura, sdd]\n---\n# Inicio de Bóveda\nBienvenido a [[projects/alpha|Proyecto Alpha]] y [[ideas/roadmap]].\nReferencia pendiente: [[nota-inexistente]].\n#indice",
       },
     ],
     [
@@ -122,7 +241,7 @@ function buildInitialNotes(): Map<string, MockNoteRecord> {
       {
         path: "projects/alpha.md",
         content:
-          "# Proyecto Alpha\nEspecificación base vinculada desde [[index]] y conectada a [[ideas/roadmap]].",
+          "---\nstatus: active\npriority: 2\n---\n# Proyecto Alpha\nEspecificación base vinculada desde [[index]] y conectada a [[ideas/roadmap]]. #arquitectura",
       },
     ],
     [
@@ -130,7 +249,7 @@ function buildInitialNotes(): Map<string, MockNoteRecord> {
       {
         path: "ideas/roadmap.md",
         content:
-          "# Roadmap\nPróximos hitos para [[projects/alpha]] con arquitectura limpia.",
+          "# Roadmap\nPróximos hitos para [[projects/alpha]] con arquitectura limpia. #sdd",
       },
     ],
   ]);
@@ -170,11 +289,13 @@ function buildTree(rootName: string, paths: string[]): VaultNode {
 class MockVaultProvider implements VaultIpcClient {
   private vaultRoot: string | null = null;
   private notes = buildInitialNotes();
+  private config: VaultConfig = defaultVaultConfig();
   private listeners = new Set<(event: ExternalChangeEvent) => void>();
 
   reset(): void {
     this.vaultRoot = null;
     this.notes = buildInitialNotes();
+    this.config = defaultVaultConfig();
     this.listeners.clear();
   }
 
@@ -207,12 +328,17 @@ class MockVaultProvider implements VaultIpcClient {
       }
     }
 
+    const properties = extractMockProperties(record.content);
+    const tags = extractMockTags(record.content, properties);
+
     return {
       path: record.path,
       title: deriveTitle(record.path, record.content),
       content: record.content,
       revision: record.content,
       html: renderSimpleHtml(record.content),
+      properties,
+      tags,
       backlinks: backlinks.sort(),
       broken_links,
     };
@@ -224,6 +350,7 @@ class MockVaultProvider implements VaultIpcClient {
     }
     this.vaultRoot = root_path;
     this.notes = buildInitialNotes();
+    this.config = defaultVaultConfig();
     const name =
       root_path.replaceAll("\\", "/").split("/").filter(Boolean).pop() ??
       "vault";
@@ -324,6 +451,96 @@ class MockVaultProvider implements VaultIpcClient {
     return hits.sort((a, b) => b.score - a.score);
   }
 
+  async leer_config(): Promise<VaultConfig> {
+    this.ensureOpen();
+    return structuredClone(this.config);
+  }
+
+  async guardar_config(config: VaultConfig): Promise<VaultConfig> {
+    this.ensureOpen();
+    if (config.font_size < 8 || config.font_size > 72) {
+      throw makeError("InvalidName", `Invalid font_size: ${config.font_size}`);
+    }
+    validateConfigFolder(config.daily_notes_folder);
+    validateConfigFolder(config.templates_folder);
+    this.config = structuredClone(config);
+    return structuredClone(this.config);
+  }
+
+  async listar_temas(): Promise<ThemeDefinition[]> {
+    this.ensureOpen();
+    return builtInMockThemes();
+  }
+
+  async obtener_grafo(query?: GraphQuery): Promise<VaultGraphSnapshot> {
+    this.ensureOpen();
+    const includeTags = query?.include_tags ?? true;
+    const centerPath = query?.center_path !== undefined ? validateVaultPath(query.center_path) : undefined;
+    const depth = query?.depth ?? 1;
+
+    const allPaths = new Set(this.notes.keys());
+    const nodeMap = new Map<string, GraphNode>();
+    const edges: GraphEdge[] = [];
+
+    for (const note of this.notes.values()) {
+      nodeMap.set(note.path, {
+        id: note.path,
+        label: deriveTitle(note.path, note.content),
+        kind: "note",
+        degree: 0,
+      });
+      for (const target of extractWikilinks(note.content)) {
+        const resolved = resolveLink(target, allPaths);
+        if (resolved) {
+          edges.push({ source: note.path, target: resolved, kind: "wikilink" });
+        }
+      }
+      if (includeTags) {
+        const props = extractMockProperties(note.content);
+        for (const tag of extractMockTags(note.content, props)) {
+          const tagId = `tag:${tag}`;
+          if (!nodeMap.has(tagId)) {
+            nodeMap.set(tagId, { id: tagId, label: `#${tag}`, kind: "tag", degree: 0 });
+          }
+          edges.push({ source: note.path, target: tagId, kind: "tag" });
+        }
+      }
+    }
+
+    let keptIds = new Set(nodeMap.keys());
+    if (centerPath !== undefined) {
+      keptIds = new Set<string>();
+      if (nodeMap.has(centerPath)) {
+        keptIds.add(centerPath);
+        let frontier = [centerPath];
+        for (let hop = 0; hop < depth && frontier.length > 0; hop++) {
+          const next: string[] = [];
+          for (const current of frontier) {
+            for (const edge of edges) {
+              const neighbor =
+                edge.source === current ? edge.target : edge.target === current ? edge.source : null;
+              if (neighbor && !keptIds.has(neighbor)) {
+                keptIds.add(neighbor);
+                next.push(neighbor);
+              }
+            }
+          }
+          frontier = next;
+        }
+      }
+    }
+
+    const filteredEdges = edges.filter((e) => keptIds.has(e.source) && keptIds.has(e.target));
+    const filteredNodes = [...nodeMap.values()]
+      .filter((n) => keptIds.has(n.id))
+      .map((n) => ({
+        ...n,
+        degree: filteredEdges.filter((e) => e.source === n.id || e.target === n.id).length,
+      }));
+
+    return { nodes: filteredNodes, edges: filteredEdges };
+  }
+
   async subscribeVaultChanged(
     handler: (event: ExternalChangeEvent) => void,
   ): Promise<() => void> {
@@ -358,6 +575,15 @@ export function createTauriIpcClient(transport: {
       call("renombrar_nota", { old_path, new_path }),
     previsualizar_md: (content) => call("previsualizar_md", { content }),
     buscar_notas: (query) => call("buscar_notas", { query }),
+    leer_config: () => call("leer_config", {}),
+    guardar_config: (config) => call("guardar_config", { config }),
+    listar_temas: () => call("listar_temas", {}),
+    obtener_grafo: (query) =>
+      call("obtener_grafo", {
+        include_tags: query?.include_tags,
+        center_path: query?.center_path,
+        depth: query?.depth,
+      }),
     subscribeVaultChanged: (handler) =>
       transport.listen<ExternalChangeEvent>("vault-changed", (event) => handler(event.payload)),
   };
@@ -393,6 +619,12 @@ export const renombrar_nota = (old_path: string, new_path: string) =>
 export const previsualizar_md = (content: string) =>
   ipcClient.previsualizar_md(content);
 export const buscar_notas = (query: string) => ipcClient.buscar_notas(query);
+export const leer_config = () => ipcClient.leer_config();
+export const guardar_config = (config: VaultConfig) =>
+  ipcClient.guardar_config(config);
+export const listar_temas = () => ipcClient.listar_temas();
+export const obtener_grafo = (query?: GraphQuery) =>
+  ipcClient.obtener_grafo(query);
 export const subscribeVaultChanged = (
   handler: (event: ExternalChangeEvent) => void,
 ) => ipcClient.subscribeVaultChanged(handler);

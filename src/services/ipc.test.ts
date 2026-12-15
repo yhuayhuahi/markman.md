@@ -9,8 +9,12 @@ import {
   createTauriIpcClient,
   eliminar_nota,
   emitMockVaultChange,
+  guardar_config,
   guardar_nota,
+  leer_config,
   leer_nota,
+  listar_temas,
+  obtener_grafo,
   previsualizar_md,
   renombrar_nota,
   resetMockSession,
@@ -229,6 +233,18 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
     await client.previsualizar_md("# H1");
     await client.buscar_notas("H1");
     await client.eliminar_nota("c.md");
+    await client.leer_config();
+    await client.guardar_config({
+      font_family: "Inter",
+      font_size: 15,
+      theme_id: "one-dark-pro",
+      layout_widths: { left: 25, center: 50, right: 25 },
+      collapsed_panels: { left: false, right: false },
+      daily_notes_folder: "daily",
+      templates_folder: "templates",
+    });
+    await client.listar_temas();
+    await client.obtener_grafo({ include_tags: true, center_path: "a.md", depth: 2 });
 
     assert.deepEqual(calls, [
       { command: "abrir_boveda", args: { root_path: "/vault" } },
@@ -239,6 +255,26 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
       { command: "previsualizar_md", args: { content: "# H1" } },
       { command: "buscar_notas", args: { query: "H1" } },
       { command: "eliminar_nota", args: { path: "c.md" } },
+      { command: "leer_config", args: {} },
+      {
+        command: "guardar_config",
+        args: {
+          config: {
+            font_family: "Inter",
+            font_size: 15,
+            theme_id: "one-dark-pro",
+            layout_widths: { left: 25, center: 50, right: 25 },
+            collapsed_panels: { left: false, right: false },
+            daily_notes_folder: "daily",
+            templates_folder: "templates",
+          },
+        },
+      },
+      { command: "listar_temas", args: {} },
+      {
+        command: "obtener_grafo",
+        args: { include_tags: true, center_path: "a.md", depth: 2 },
+      },
     ]);
 
     await assert.rejects(
@@ -256,5 +292,122 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
     assert.deepEqual(received, [{ kind: "Modified", path: "a.md" }]);
     unsub();
     assert.equal(unsubscribed, true);
+  });
+
+  it("supports v2.0 config, themes, unified graph (global/local), and metadata parity", async () => {
+    await assert.rejects(
+      () => leer_config(),
+      (err: unknown) => isVaultError(err) && err.code === "VaultNotOpen",
+    );
+    await assert.rejects(
+      () =>
+        guardar_config({
+          font_family: "Inter",
+          font_size: 15,
+          theme_id: "one-dark-pro",
+          layout_widths: { left: 25, center: 50, right: 25 },
+          collapsed_panels: { left: false, right: false },
+          daily_notes_folder: "daily",
+          templates_folder: "templates",
+        }),
+      (err: unknown) => isVaultError(err) && err.code === "VaultNotOpen",
+    );
+    await assert.rejects(
+      () => listar_temas(),
+      (err: unknown) => isVaultError(err) && err.code === "VaultNotOpen",
+    );
+    await assert.rejects(
+      () => obtener_grafo(),
+      (err: unknown) => isVaultError(err) && err.code === "VaultNotOpen",
+    );
+
+    await abrir_boveda("/tmp/demo-vault");
+
+    const doc = await leer_nota("index.md");
+    assert.equal(doc.properties.status, "active");
+    assert.equal(doc.properties.priority, 1);
+    assert.equal(doc.properties.draft, false);
+    assert.deepEqual(doc.properties.tags, ["arquitectura", "sdd"]);
+    assert.ok(doc.tags.includes("indice"));
+    assert.ok(doc.tags.includes("arquitectura"));
+
+    const cfg = await leer_config();
+    assert.equal(cfg.theme_id, "one-dark-pro");
+    assert.deepEqual(cfg.layout_widths, { left: 25, center: 50, right: 25 });
+
+    const savedCfg = await guardar_config({ ...cfg, font_size: 18, theme_id: "gemini-dark" });
+    assert.equal(savedCfg.font_size, 18);
+    assert.equal((await leer_config()).theme_id, "gemini-dark");
+
+    await assert.rejects(
+      () => guardar_config({ ...cfg, daily_notes_folder: "../escape" }),
+      (err: unknown) => isVaultError(err) && err.code === "PathTraversal",
+    );
+    await assert.rejects(
+      () => guardar_config({ ...cfg, templates_folder: "" }),
+      (err: unknown) => isVaultError(err) && err.code === "InvalidName",
+    );
+    await assert.rejects(
+      () => guardar_config({ ...cfg, font_size: 4 }),
+      (err: unknown) => isVaultError(err) && err.code === "InvalidName",
+    );
+
+    const themes = await listar_temas();
+    assert.ok(themes.length >= 2);
+    assert.ok(themes.some((t) => t.id === "one-dark-pro" && t.mode === "dark"));
+
+    const globalWithTags = await obtener_grafo({ include_tags: true });
+    assert.ok(globalWithTags.nodes.some((n) => n.kind === "tag" && n.id === "tag:sdd"));
+    assert.ok(globalWithTags.edges.some((e) => e.kind === "tag"));
+
+    const globalNotesOnly = await obtener_grafo({ include_tags: false });
+    assert.equal(
+      globalNotesOnly.nodes.some((n) => n.kind === "tag"),
+      false,
+    );
+
+    const localGraph = await obtener_grafo({
+      center_path: "ideas/roadmap.md",
+      depth: 1,
+      include_tags: false,
+    });
+    assert.ok(localGraph.nodes.some((n) => n.id === "ideas/roadmap.md"));
+    assert.ok(localGraph.nodes.some((n) => n.id === "projects/alpha.md"));
+
+    await assert.rejects(
+      () => obtener_grafo({ center_path: "../secret.md" }),
+      (err: unknown) => isVaultError(err) && err.code === "PathTraversal",
+    );
+
+    const goldenConfig = JSON.parse(
+      `{"font_family":"Inter","font_size":15,"theme_id":"one-dark-pro","layout_widths":{"left":25,"center":50,"right":25},"collapsed_panels":{"left":false,"right":false},"daily_notes_folder":"daily","templates_folder":"templates"}`,
+    ) as typeof cfg;
+    assert.deepEqual(Object.keys(goldenConfig).sort(), Object.keys(cfg).sort());
+    assert.deepEqual(
+      Object.keys(goldenConfig.layout_widths).sort(),
+      Object.keys(cfg.layout_widths).sort(),
+    );
+    assert.deepEqual(
+      Object.keys(goldenConfig.collapsed_panels).sort(),
+      Object.keys(cfg.collapsed_panels).sort(),
+    );
+
+    const goldenTheme = JSON.parse(
+      `{"id":"one-dark-pro","name":"One Dark Pro","mode":"dark","tokens":{"--mm-bg":"#282c34"}}`,
+    );
+    assert.deepEqual(Object.keys(goldenTheme).sort(), Object.keys(themes[0]).sort());
+
+    const goldenGraph = JSON.parse(
+      `{"nodes":[{"id":"index.md","label":"Índice","kind":"note","degree":1},{"id":"tag:sdd","label":"#sdd","kind":"tag","degree":1}],"edges":[{"source":"index.md","target":"tag:sdd","kind":"tag"}]}`,
+    );
+    assert.deepEqual(Object.keys(goldenGraph).sort(), Object.keys(globalWithTags).sort());
+    assert.deepEqual(
+      Object.keys(goldenGraph.nodes[0]).sort(),
+      Object.keys(globalWithTags.nodes[0]).sort(),
+    );
+    assert.deepEqual(
+      Object.keys(goldenGraph.edges[0]).sort(),
+      Object.keys(globalWithTags.edges[0]).sort(),
+    );
   });
 });
