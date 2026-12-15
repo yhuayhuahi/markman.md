@@ -1,44 +1,58 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { VaultIpcClient } from "../../services/ipc.ts";
-import type { SearchHit } from "../../types/contracts.ts";
+import type { SearchHit, VaultNode } from "../../types/contracts.ts";
 import { createLatest, errorMessage } from "./sidebarModel.ts";
 
 const DEBOUNCE_MS = 200;
 
 export interface SearchPanelProps {
   ipc: VaultIpcClient;
+  tree: VaultNode;
   onSelectNote: (path: string) => void;
 }
 
-export function SearchPanel({ ipc, onSelectNote }: SearchPanelProps) {
+interface SearchResult {
+  ipc: VaultIpcClient;
+  query: string;
+  tree: VaultNode;
+  hits?: SearchHit[];
+  error?: string;
+}
+
+export function SearchPanel({ ipc, tree, onSelectNote }: SearchPanelProps) {
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<SearchResult | null>(null);
   const [active, setActive] = useState(0);
   const nextTicket = useRef(createLatest());
 
   useEffect(() => {
-    // Issued at once so that clearing the field also discards pending answers.
+    if (query.trim().length === 0) return;
     const isLatest = nextTicket.current();
-    setError(null);
-    if (query.trim().length === 0) {
-      setHits(null);
-      return;
-    }
+    const scope = { ipc, query, tree };
     const timer = setTimeout(() => {
       ipc.buscar_notas(query).then(
-        (result) => {
+        (hits) => {
           if (!isLatest()) return;
-          setHits(result);
+          setResult({ ...scope, hits });
           setActive(0);
         },
         (reason: unknown) => {
-          if (isLatest()) setError(errorMessage(reason));
+          if (isLatest()) setResult({ ...scope, error: errorMessage(reason) });
         },
       );
     }, DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [query, ipc]);
+    return () => {
+      clearTimeout(timer);
+      nextTicket.current();
+    };
+  }, [query, ipc, tree]);
+
+  // An old result must stop being selectable as soon as the query or tree changes.
+  const current = result?.tree === tree && result.query === query && result.ipc === ipc
+    ? result
+    : null;
+  const hits = current?.hits;
+  const error = current?.error;
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape") setQuery("");

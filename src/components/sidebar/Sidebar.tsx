@@ -157,7 +157,7 @@ export function Sidebar({
         )}
       </header>
 
-      {tree && <SearchPanel key={vaultKey} ipc={ipc} onSelectNote={onSelectNote} />}
+      {tree && <SearchPanel key={vaultKey} ipc={ipc} tree={tree} onSelectNote={onSelectNote} />}
 
       {dialog && (
         <form className="mm-sidebar-dialog" onSubmit={submit}>
