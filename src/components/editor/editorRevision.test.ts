@@ -52,3 +52,38 @@ test("a stale autosave retains the draft and blocks navigation until resolved", 
     controller.dispose();
   }
 });
+
+test("a late external reload preserves edits made while the read was pending", async () => {
+  let resolveReload!: (note: NoteDocument) => void;
+  const reload = new Promise<NoteDocument>((resolve) => { resolveReload = resolve; });
+  let reads = 0;
+  const ipc: Pick<VaultIpcClient, "leer_nota"> = {
+    async leer_nota() {
+      return ++reads === 1 ? document("original") : reload;
+    },
+  };
+  const controller = new EditorSessionController({
+    ipc: ipc as VaultIpcClient,
+    defaultViewMode: "edit",
+  });
+  try {
+    await controller.openNote("note.md");
+    const change = controller.handleVaultChanged({ kind: "Modified", path: "note.md" });
+    assert.equal(reads, 2);
+    controller.updateDraft("new local draft");
+    resolveReload(document("external"));
+    await change;
+
+    const state = controller.getState();
+    assert.equal(state.draftContent, "new local draft");
+    assert.equal(state.lastSavedContent, "original");
+    assert.deepEqual(state.conflict, { kind: "modified", path: "note.md" });
+    assert.equal(controller.isDirty(), true);
+
+    await controller.resolveConflictReload();
+    assert.equal(controller.getState().draftContent, "external");
+    assert.equal(controller.getState().conflict, null);
+  } finally {
+    controller.dispose();
+  }
+});

@@ -108,6 +108,7 @@ export class EditorSessionController {
   private previewTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  private reloadRequest = 0;
   private pendingSave: Promise<boolean> | null = null;
 
   constructor(options: EditorSessionOptions) {
@@ -575,10 +576,25 @@ export class EditorSessionController {
 
   private async reloadCurrentNote(path: string): Promise<void> {
     this.clearTimers();
-    const reqEpoch = this.state.sessionEpoch;
+    const request = ++this.reloadRequest;
+    const { sessionEpoch, editVersion, savedVersion, conflict } = this.state;
+    const isCurrent = () =>
+      !this.disposed &&
+      this.reloadRequest === request &&
+      this.state.sessionEpoch === sessionEpoch &&
+      this.state.activePath === path &&
+      this.state.conflict === conflict;
+
     try {
       const doc = await this.ipc.leer_nota(path);
-      if (this.disposed || this.state.sessionEpoch !== reqEpoch) return;
+      if (!isCurrent()) return;
+      if (this.state.editVersion !== editVersion || this.state.savedVersion !== savedVersion) {
+        if (this.isDirty()) {
+          this.clearSaveTimer();
+          if (!conflict) this.setState({ conflict: { kind: "modified", path } });
+        }
+        return;
+      }
       const nextVer = this.state.editVersion + 1;
       this.setState({
         activePath: doc.path,
@@ -595,7 +611,7 @@ export class EditorSessionController {
       });
       this.callbacks.onDocumentChange?.(doc);
     } catch (err) {
-      if (this.disposed || this.state.sessionEpoch !== reqEpoch) return;
+      if (!isCurrent() || this.state.editVersion !== editVersion || this.state.savedVersion !== savedVersion) return;
       this.setState({
         saveStatus: {
           kind: "error",
