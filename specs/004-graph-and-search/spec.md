@@ -53,7 +53,23 @@ Como **usuario con una bóveda grande**, quiero que cargar y actualizar el grafo
 **Acceptance Scenarios**:
 
 1. **Given** una colección sintética en memoria de al menos 1.000 notas con enlaces cruzados y contenido textual realista, **When** se ejecuta la hidratación inicial del grafo y del índice de búsqueda y luego consultas de backlinks, enlaces rotos y búsqueda textual, **Then** tanto la hidratación como las consultas finalizan dentro de los umbrales de respuesta interactiva manteniendo únicamente estructuras de grafo y texto plano liviano.
-2. **Given** una bóveda sintética hidratada en memoria sobre la cual se aplica una secuencia extensa de creaciones, ediciones, renombrados y eliminaciones incrementales, **When** se compara el estado resultante contra un grafo e índice recién hidratados desde cero con el estado final de esas notas, **Then** ambos estados producen exactamente los mismos backlinks, enlaces rotos y resultados de búsqueda sin residuos en memoria.
+2. **Given** una bóveda sintética hidratada en memoria sobre la cual se aplica una secuencia extensa de creaciones, ediciones, renombrados y eliminaciones incrementales, **When** se compara el estado resultante contra un grafo e índice recién hidratados desde cero con el estado final de esas notas, **Then** ambos estados producen exactamente los mismos backlinks, enlaces rotos, nodos/aristas del grafo unificado y resultados de búsqueda sin residuos en memoria.
+
+---
+
+### User Story 4 - Grafo Unificado (Notas + Etiquetas) y Búsqueda por `#tag` y `prop:valor` (Priority: P2)
+
+Como **usuario que organiza su bóveda con wikilinks, etiquetas y propiedades YAML**, quiero visualizar un grafo global y local que unifique notas y `#etiquetas` (con opción de filtrar etiquetas) y buscar notas usando `#tag` o `prop:valor` junto con texto libre.
+
+**Why this priority**: Convierte el grafo y la búsqueda en herramientas de descubrimiento semántico comparables a Obsidian sin sacrificar la velocidad ni el bajo consumo de RAM en Rust.
+
+**Independent Test**: Puede verificarse en memoria hidratando notas con enlaces, etiquetas y propiedades YAML, comprobando que `LinkGraph::snapshot(true)` incluye nodos `note` y `tag` con grados y aristas exactos, `snapshot(false)` omite nodos/aristas `tag`, la eliminación de la última nota con un tag elimina el nodo `tag` huérfano, y `SearchIndex` filtra con exactitud consultas `#tag`, `prop:valor` y combinaciones mixtas.
+
+**Acceptance Scenarios**:
+
+1. **Given** notas hidratadas con `[[wikilinks]]` y etiquetas `#arquitectura` y `#rust`, **When** se invoca `snapshot(include_tags = true)` y `snapshot(include_tags = false)`, **Then** con `include_tags = true` el `VaultGraphSnapshot` incluye nodos `kind: "note"` y `kind: "tag"` conectados por aristas `kind: "wikilink"` y `kind: "tag"`, y con `include_tags = false` devuelve solo nodos `note` y aristas `wikilink`.
+2. **Given** una nota que elimina su única referencia a `#temporal` (o es eliminada del grafo), **When** se ejecuta la actualización incremental, **Then** la arista `tag` se remueve y el nodo `tag:temporal` desaparece automáticamente al llegar a grado 0 sin dejar nodos huérfanos.
+3. **Given** un índice de búsqueda hidratado con notas que poseen propiedades YAML (`status: draft`, `autor: ana`) y etiquetas (`#arquitectura`), **When** el usuario busca `#arquitectura`, `status:draft` o `#arquitectura diseño`, **Then** `SearchIndex` devuelve únicamente las notas que satisfacen los filtros de etiqueta/propiedad y términos textuales, ordenadas por relevancia y sin almacenar HTML.
 
 ### Edge Cases
 
@@ -75,9 +91,9 @@ Como **usuario con una bóveda grande**, quiero que cargar y actualizar el grafo
 - **FR-004**: El módulo `graph/` DEBE soportar hidratación inicial masiva a partir del conjunto completo de notas y sus referencias extraídas al abrir una bóveda, limpiando cualquier estado previo en memoria.
 - **FR-005**: El módulo `graph/` DEBE soportar actualizaciones incrementales por nota individual ante eventos de creación, edición, renombrado y eliminación sin reconstruir el grafo completo de la bóveda, eliminando de inmediato todas las aristas salientes obsoletas de la versión anterior de una nota para impedir backlinks fantasma.
 - **FR-006**: El módulo `graph/` DEBE rastrear referencias salientes no resueltas (enlaces rotos) y ejecutar sanación automática incremental cuando una nota creada o renombrada satisfaga referencias pendientes, así como marcar automáticamente como enlaces rotos las referencias entrantes hacia una nota que sea eliminada o renombrada a otra ubicación.
-- **FR-007**: El módulo `graph/` DEBE exponer consultas inmediatas y deterministas (sin duplicados y ordenadas de forma estable) para obtener la lista de backlinks de una nota y la lista de enlaces rotos salientes de una nota.
-- **FR-008**: El módulo `search/` DEBE indexar en memoria RAM únicamente los metadatos de ruta, título y representación liviana de texto plano necesaria para búsqueda y extracción de fragmentos (*snippets*), quedando ESTRICTAMENTE PROHIBIDO almacenar HTML renderizado en el índice.
-- **FR-009**: El módulo `search/` DEBE normalizar tanto documentos indexados como consultas de usuario de forma insensible a mayúsculas/minúsculas y a tildes/diacríticos (por ejemplo, equiparando vocales acentuadas y diéresis con su letra base en búsquedas), preservando texto legible para construir el título y fragmento de contexto en los resultados.
+- **FR-007**: El módulo `graph/` DEBE exponer consultas inmediatas y deterministas (sin duplicados y ordenadas de forma estable) para obtener la lista de backlinks de una nota, la lista de enlaces rotos salientes de una nota y el snapshot completo `VaultGraphSnapshot` (`snapshot(include_tags: bool)`) unificando nodos de nota (`kind: "note"`) y nodos virtuales de etiqueta (`kind: "tag"`, formato `tag:<nombre>`), eliminando nodos de etiqueta huérfanos cuando su grado llega a 0.
+- **FR-008**: El módulo `search/` DEBE indexar en memoria RAM únicamente los metadatos de ruta, título, etiquetas (`tags`), propiedades clave-valor (`properties`) y representación liviana de texto plano necesaria para búsqueda y extracción de fragmentos (*snippets*), quedando ESTRICTAMENTE PROHIBIDO almacenar HTML renderizado en el índice.
+- **FR-009**: El módulo `search/` DEBE normalizar tanto documentos indexados como consultas de usuario de forma insensible a mayúsculas/minúsculas y a tildes/diacríticos (por ejemplo, equiparando vocales acentuadas y diéresis con su letra base en búsquedas), admitiendo filtros estructurados `#tag` y `prop:valor` combinables con términos de texto libre y preservando texto legible para construir el título y fragmento de contexto en los resultados.
 - **FR-010**: El módulo `search/` DEBE soportar hidratación inicial masiva al abrir una bóveda y operaciones incrementales por nota individual (insertar, actualizar contenido, eliminar y renombrar ruta) sin reindexar las demás notas de la bóveda.
 - **FR-011**: El módulo `search/` DEBE responder consultas devolviendo una colección ordenada de `SearchHit` (ruta relativa, título, fragmento de contexto alrededor del hallazgo y puntaje numérico), asignando mayor peso de relevancia a las coincidencias presentes en el título que a las coincidencias presentes únicamente en el cuerpo, con desempate determinista por ruta relativa.
 - **FR-012**: Ninguna operación de hidratación, actualización incremental, recorte de fragmentos Unicode o consulta en `graph/` o `search/` PUEDE producir un cierre abrupto (`panic`), incluso ante consultas vacías, notas sin enlaces, eliminaciones de rutas inexistentes o caracteres especiales.
@@ -87,7 +103,8 @@ Como **usuario con una bóveda grande**, quiero que cargar y actualizar el grafo
 
 - **Nodo de Nota en Grafo**: Representa la identidad de una nota existente dentro de la bóveda abierta mediante su ruta relativa normalizada, asociada a su conjunto actual de destinos salientes válidos, referencias salientes rotas y conjunto de rutas origen que enlazan hacia ella (backlinks).
 - **Referencia Pendiente / Enlace Roto**: Representa una mención saliente desde una nota existente cuyo destino aún no corresponde a ninguna nota activa del grafo; permanece registrada para reportarse en la nota origen y para vincularse automáticamente en cuanto aparezca una nota coincidente.
-- **Entrada Liviana de Búsqueda**: Representación compacta en memoria de una nota individual que conserva su ruta relativa, título y texto plano depurado para evaluación léxica normalizada (sin mayúsculas ni tildes) y generación segura de fragmentos de contexto, libre de HTML.
+- **Nodo de Etiqueta en Grafo (`tag:<nombre>`)**: Nodo virtual de tipo `"tag"` conectado bidireccionalmente con las notas que contienen dicha etiqueta; se crea incrementalmente al aparecer en al menos una nota y se elimina automáticamente cuando ninguna nota activa lo referencia.
+- **Entrada Liviana de Búsqueda**: Representación compacta en memoria de una nota individual que conserva su ruta relativa, título, etiquetas, pares normalizados de propiedades y texto plano depurado para evaluación léxica normalizada (sin mayúsculas ni tildes) y generación segura de fragmentos de contexto, libre de HTML.
 - **`SearchHit` (Resultado Clasificado de Búsqueda)**: Resultado entregado ante una consulta que combina ruta relativa, título visible, fragmento acotado de texto alrededor de la coincidencia y puntaje numérico que refleja prioridad de título y densidad/presencia de coincidencias.
 
 ## Success Criteria *(mandatory)*

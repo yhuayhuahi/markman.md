@@ -54,7 +54,23 @@ Como **usuario que combina la app con agentes de IA, scripts o git**, quiero que
 
 1. **Given** una bóveda abierta con observación activa, **When** un proceso externo crea, modifica, renombra o elimina un archivo `.md` dentro de cualquier subcarpeta visible de la bóveda, **Then** el observador emite el correspondiente `ExternalChangeEvent` con el tipo de cambio y la ruta relativa normalizada lista para consumo del coordinador del dominio.
 2. **Given** una bóveda abierta con observación activa, **When** la propia aplicación crea, guarda atómicamente, renombra o elimina una nota mediante el gestor de almacenamiento, **Then** el filtro anti-bucle suprime los eventos internos asociados (incluidos los del archivo temporal intermedio) sin emitir falsos `ExternalChangeEvent`.
-3. **Given** una bóveda abierta con observación activa, **When** un proceso externo modifica archivos dentro de `.git` u otros archivos ocultos o no `.md`, **Then** dichos eventos son descartados y no generan notificaciones `ExternalChangeEvent`.
+3. **Given** una bóveda abierta con observación activa, **When** un proceso externo modifica archivos dentro de `.git`, `.markman/` u otros archivos ocultos o no `.md`, **Then** dichos eventos son descartados y no generan notificaciones `ExternalChangeEvent`.
+
+---
+
+### User Story 4 - Persistencia Local Segura de Configuración y Temas en `.markman/` (Priority: P2)
+
+Como **usuario que personaliza su bóveda**, quiero que la configuración visual y los temas JSON se guarden localmente dentro de `.markman/` de forma atómica y aislada, sin contaminar mi árbol de notas ni disparar falsos eventos del observador.
+
+**Why this priority**: Habilita la pestaña de configuraciones, la persistencia de anchos de paneles y los temas JSON prediseñados/locales respetando la soberanía local de la bóveda.
+
+**Independent Test**: Puede verificarse con `tempfile` abriendo una bóveda vacía, leyendo configuración por defecto sin que exista `.markman/`, guardando un `VaultConfig` de forma atómica (creación perezosa de `.markman/config.json`), leyendo temas desde `.markman/themes/*.json`, validando rechazo de `PathTraversal` y verificando que `.markman/` nunca aparece en `VaultNode` ni emite `ExternalChangeEvent`.
+
+**Acceptance Scenarios**:
+
+1. **Given** una bóveda abierta sin carpeta `.markman/`, **When** se invoca `leer_config`, **Then** el almacenamiento devuelve un `VaultConfig` con valores predeterminados válidos sin error ni creación innecesaria de archivos.
+2. **Given** una bóveda abierta, **When** se invoca `guardar_config`, **Then** el almacenamiento crea perezosamente `.markman/` si no existe y persiste `.markman/config.json` mediante escritura atómica (`temp -> sync -> rename`), manteniendo `.markman/` fuera de `VaultNode` y sin emitir `ExternalChangeEvent`.
+3. **Given** una bóveda con archivos `.markman/themes/*.json` (incluyendo algún JSON corrupto o un enlace simbólico que apunte fuera de `.markman/`), **When** se invoca `listar_temas`, **Then** el sistema carga los temas válidos fusionados con los prediseñados, ignora o rechaza de forma controlada cualquier ruta fuera de `.markman/` con `PathTraversal` y nunca provoca `panic`.
 
 ### Edge Cases
 
@@ -64,6 +80,7 @@ Como **usuario que combina la app con agentes de IA, scripts o git**, quiero que
 - **Subcarpetas intermedias al crear o mover notas**: Cuando el usuario crea o mueve una nota hacia una subcarpeta válida dentro de la bóveda que aún no existe en disco, el gestor crea automáticamente las subcarpetas intermedias permitidas dentro de la raíz; al eliminar la última nota de una subcarpeta, la nota se elimina sin borrar arbitrariamente carpetas del usuario salvo que una operación específica así lo defina.
 - **Ráfagas de escrituras externas rápidas**: Cuando una herramienta externa (como un cambio de rama o un agente automatizado) modifica varias veces el mismo archivo `.md` en milisegundos o utiliza sus propios archivos temporales ocultos, el observador ignora los archivos temporales ocultos y entrega eventos `ExternalChangeEvent` limpios con rutas relativas válidas.
 - **Reapertura o cambio de bóveda**: Al abrir una bóveda distinta sobre una instancia que ya vigilaba otra carpeta, el observador anterior se detiene y libera sus recursos antes de iniciar la vigilancia sobre la nueva raíz, evitando eventos cruzados de la bóveda previa.
+- **Configuración corrupta en `.markman/config.json` o temas malformados**: Si `.markman/config.json` contiene JSON inválido, el gestor retorna un `VaultError::IoError` descriptivo (o permite recuperación limpia según contrato) sin provocar `panic`; si un archivo en `.markman/themes/*.json` está corrupto, se omite de forma controlada sin impedir cargar los demás temas válidos.
 - **Errores de permisos o codificación inválida**: Si un archivo en disco no contiene texto UTF-8 válido, la carpeta raíz deja de existir o el sistema operativo deniega permisos de acceso, el módulo retorna un error controlado `IoError` (o `NotFound` cuando el archivo objetivo desapareció) sin provocar cierres abruptos (`panic`).
 
 ## Requirements *(mandatory)*
@@ -84,7 +101,9 @@ Como **usuario que combina la app con agentes de IA, scripts o git**, quiero que
 - **FR-012**: El módulo DEBE incorporar un observador recursivo en segundo plano sobre la bóveda abierta que detecte creaciones, modificaciones, renombrados y eliminaciones externas de archivos `.md` visibles y los transforme en eventos tipados `ExternalChangeEvent` consumibles por `VaultService` sin acoplarse al marco de escritorio.
 - **FR-013**: El observador DEBE implementar un mecanismo anti-bucle que identifique e ignore los eventos del sistema de archivos originados por las propias operaciones internas de creación, escritura atómica (incluidos sus archivos temporales), renombrado y eliminación realizadas por el gestor de almacenamiento.
 - **FR-014**: Ninguna operación de almacenamiento ni hilo/tarea del observador en segundo plano PUEDE provocar un cierre abrupto (`panic`); toda condición de fallo DEBE traducirse a variantes de `VaultError` o manejarse de forma segura.
-- **FR-015**: El módulo DEBE contar con una suite de pruebas automatizadas aisladas basadas en directorios temporales reales en disco que verifiquen explícitamente: exploración de árbol con exclusión de ocultos, ciclo CRUD completo, integridad de escritura atómica, rechazo de *path-traversal* (incluidos segmentos `..` y enlaces simbólicos externos), detección de cambios externos y supresión anti-bucle en escrituras propias.
+- **FR-015**: El módulo DEBE implementar lectura y escritura atómica (`temp -> sync -> rename`) de `.markman/config.json` (`leer_config` / `guardar_config`) con creación perezosa del directorio `.markman/` al guardar y valores predeterminados seguros cuando el archivo aún no existe.
+- **FR-016**: El módulo DEBE cargar definiciones de temas JSON desde `.markman/themes/*.json` (`listar_temas`) confinando estrictamente toda resolución de rutas (incluidos enlaces simbólicos) dentro de `<vault>/.markman/` y garantizando que `.markman/` permanezca excluida de `VaultNode` y del flujo de eventos `ExternalChangeEvent`.
+- **FR-017**: El módulo DEBE contar con una suite de pruebas automatizadas aisladas basadas en directorios temporales reales en disco que verifiquen explícitamente: exploración de árbol con exclusión de ocultos (incluyendo `.markman/`), ciclo CRUD completo, persistencia atómica de `.markman/config.json`, carga de `.markman/themes/*.json`, manejo de JSON corrupto, rechazo de *path-traversal* (notas y `.markman/`, incluidos segmentos `..` y enlaces simbólicos externos), detección de cambios externos y supresión anti-bucle en escrituras propias.
 
 ### Key Entities *(include if feature involves data)*
 
