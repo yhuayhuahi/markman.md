@@ -18,25 +18,25 @@ Por rol, la distribución es **16** para integración del núcleo, **8** para fr
 ## Fase 1 · Preparación
 
 - [ ] T001 Confirmar que 002–006 están integradas en `main`, levantar la línea base de pruebas e inventariar contratos y puntos de montaje. [FR-001, FR-005]
-- [ ] T002 [US2] Diseñar y revisar la precondición del guardado, el flujo de conflicto y los casos de carrera. Si requiere cambio de contrato congelado, aprobarlo en un cambio dedicado antes de implementar sus consumidores. [FR-004]
+- [x] T002 [US2] Diseñar y revisar la precondición del guardado, el flujo de conflicto y los casos de carrera. Si requiere cambio de contrato congelado, aprobarlo en un cambio dedicado antes de implementar sus consumidores. [FR-004]
 
 ## Fase 2 · Servicio de bóveda
 
-- [ ] T003 [US1] Componer los módulos reales en `service.rs` e implementar apertura transaccional de sesión, hidratación, lectura, previsualización y búsqueda. [FR-001, FR-002]
+- [x] T003 [US1] Componer los módulos reales en `service.rs` e implementar apertura transaccional de sesión, hidratación, lectura, previsualización y búsqueda. [FR-001, FR-002]
 - [ ] T004 [US1] Implementar creación, guardado, renombrado y borrado con actualización del catálogo y de los dos índices después de persistir. Definir recuperación si el estado derivado queda incompleto. [FR-001, FR-002]
-- [ ] T005 [US1] Añadir pruebas de los ocho casos de uso, fallos y reapertura con directorios `tempfile`. [SC-001]
+- [x] T005 [US1] Añadir pruebas de los ocho casos de uso, fallos y reapertura con directorios `tempfile`. [SC-001]
 
 ## Fase 3 · Watcher y concurrencia
 
 - [ ] T006 [US2] Integrar el watcher con el servicio. Reconciliar creación, edición, renombrado y borrado antes de publicar eventos. Filtrar eventos propios, duplicados y sesiones anteriores. [FR-003]
-- [ ] T007 [US2] Implementar la precondición de escritura aprobada en T002 y los errores de conflicto. Cubrir el primer conflicto y la revalidación al guardar por decisión explícita. [FR-004]
+- [x] T007 [US2] Implementar la precondición de escritura aprobada en T002 y los errores de conflicto. Cubrir el primer conflicto y la revalidación al guardar por decisión explícita. [FR-004]
 - [ ] T008 [US2] Probar con barreras guardados rápidos, cambios externos antes de la notificación, cambios durante la resolución y cambio de bóveda. Ejercitar también el watcher real con plazo acotado. [SC-002]
 
 ## Fase 4 · UI nativa
 
-- [ ] T009 [US3] Conectar el receptor del servicio al retransmisor Tauri y verificar su ciclo de vida por bóveda. [FR-003, FR-005]
+- [x] T009 [US3] Conectar el receptor del servicio al retransmisor Tauri y verificar su ciclo de vida por bóveda. [FR-003, FR-005]
 - [ ] T010 [US3] Seleccionar el transporte nativo por defecto y configurar el mock explícito en pruebas. Verificar DTO, errores y eventos en ambos transportes. [FR-005]
-- [ ] T011 [US3] Montar explorador, editor y backlinks desde `App.tsx`. Conectar selección, búsqueda y navegación; coordinar borrador, renombrado, borrado y conflicto externo. [FR-004, FR-005]
+- [x] T011 [US3] Montar explorador, editor y backlinks desde `App.tsx`. Conectar selección, búsqueda y navegación; coordinar borrador, renombrado, borrado y conflicto externo. [FR-004, FR-005]
 - [ ] T012 [US3] Validar la apertura nativa, los tres modos, el autosave, los wikilinks, los backlinks y la búsqueda en el binario de escritorio. [SC-003]
 
 ## Fase 5 · Aceptación y métricas
@@ -49,3 +49,10 @@ Por rol, la distribución es **16** para integración del núcleo, **8** para fr
 ## Dependencias
 
 T003–T005 establecen el servicio base. T006–T008 requieren ese servicio y T007 depende de la decisión de T002. T009–T012 conectan el servicio y la UI. T013–T014 verifican el conjunto. Un paso no ejecutado se registra como pendiente en la evidencia de QA.
+
+## Validación en Windows
+
+- Rust 1.100.1 · `cargo test -p vault_core --locked` pasó con 49 pruebas y 2 pruebas de rendimiento omitidas en modo debug. Las cuatro pruebas de servicio usan bóvedas temporales en disco.
+- Rust 1.100.1 · `cargo check --workspace --locked` pasó, incluido el adaptador Tauri.
+- Node 26.2.0 · `npm run typecheck`, `npm test` (36 pruebas) y `npm run build` pasaron.
+- Quedan pendientes el recorrido interactivo en Windows y Linux, la comparación del servicio con la reconstrucción tras 200 mutaciones mixtas y los benchmarks de distribución.
