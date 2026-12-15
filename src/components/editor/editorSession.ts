@@ -191,10 +191,11 @@ export class EditorSessionController {
       return true;
     }
 
-    if (this.state.activePath !== null && this.isDirty() && this.state.conflict === null) {
-      const flushed = await this.flushSave();
+    if (this.state.activePath !== null) {
+      const currentPath = this.state.activePath;
+      const flushed = await this.flushBeforeNavigate();
       if (!flushed) {
-        this.callbacks.onActivePathChange?.(this.state.activePath);
+        this.callbacks.onActivePathChange?.(currentPath);
         return false;
       }
     }
@@ -280,7 +281,8 @@ export class EditorSessionController {
    */
   async flushBeforeNavigate(): Promise<boolean> {
     if (this.state.activePath === null) return true;
-    if (!this.isDirty() || this.state.conflict !== null) return true;
+    if (this.state.conflict !== null) return false;
+    if (!this.isDirty() && this.pendingSave === null) return true;
     return this.flushSave();
   }
 
@@ -386,12 +388,12 @@ export class EditorSessionController {
     const reqEpoch = this.state.sessionEpoch;
     const reqVer = this.state.editVersion;
     const reqContent = this.state.draftContent;
+    const revision = this.state.note?.revision;
+    if (revision === undefined) return false;
 
     this.setState({ saveStatus: { kind: "saving" } });
 
     try {
-      const revision = this.state.note?.revision;
-      if (revision === undefined) return false;
       const doc = await this.ipc.guardar_nota(targetPath, reqContent, revision);
       if (this.disposed || this.state.sessionEpoch !== reqEpoch) {
         return false;

@@ -358,12 +358,9 @@ const tauriProvider: VaultIpcClient = {
     listen<ExternalChangeEvent>("vault-changed", (event) => handler(event.payload)),
 };
 
-/**
- * Transport switch: `VITE_IPC_MODE=tauri` talks to the native core, anything else
- * uses the mock. Stays on mock until `007` implements `VaultService`.
- */
+/** The Vite desktop build uses Tauri. Node tests and explicit mock builds use fixtures. */
 export const IPC_MODE: "tauri" | "mock" =
-  import.meta.env?.VITE_IPC_MODE === "tauri" ? "tauri" : "mock";
+  import.meta.env && import.meta.env.VITE_IPC_MODE !== "mock" ? "tauri" : "mock";
 
 const mockProvider = new MockVaultProvider();
 

@@ -70,6 +70,9 @@ export function useEditorSession(params: UseEditorSessionParams): {
           return;
         }
         unsubscribeVault = unsub;
+      })
+      .catch((error) => {
+        if (active) console.error("No se pudo escuchar los cambios de la bóveda", error);
       });
 
     return () => {

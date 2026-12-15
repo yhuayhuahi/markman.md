@@ -91,6 +91,7 @@ test("US2: dual-speed debounce calls previsualizar_md only in split (~120ms) and
   let saveCalls = 0;
   const spyIpc = {
     ...ipcClient,
+    leer_nota: ipcClient.leer_nota.bind(ipcClient),
     previsualizar_md: async (content: string) => {
       previewCalls += 1;
       return ipcClient.previsualizar_md(content);
@@ -151,6 +152,7 @@ test("US2: out-of-order async responses never overwrite newer draftContent or re
   let resolveFirstSave: ((doc: Awaited<ReturnType<typeof ipcClient.guardar_nota>>) => void) | null = null;
   const delayedIpc = {
     ...ipcClient,
+    leer_nota: ipcClient.leer_nota.bind(ipcClient),
     guardar_nota: (path: string, content: string, revision: string) =>
       new Promise<Awaited<ReturnType<typeof ipcClient.guardar_nota>>>((resolve) => {
         if (content === "# V1") {
@@ -198,6 +200,7 @@ test("US2 / FR-008: prop-driven switch flushes dirty draft; on VaultError aborts
   let failSave = true;
   const failingIpc = {
     ...ipcClient,
+    leer_nota: ipcClient.leer_nota.bind(ipcClient),
     guardar_nota: async (path: string, content: string, revision: string) => {
       if (failSave) {
         throw { code: "IoError", message: "Disco lleno" };

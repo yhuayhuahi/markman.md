@@ -1,3 +1,4 @@
+import { useImperativeHandle, type Ref } from "react";
 import type { VaultIpcClient } from "../../services/ipc.ts";
 import type { NoteDocument } from "../../types/contracts.ts";
 import type { EditorViewMode } from "./editorSession.ts";
@@ -43,7 +44,13 @@ function ModeIcon({ mode }: { mode: EditorViewMode }) {
   );
 }
 
+export interface EditorViewHandle {
+  prepareVaultMutation(path: string | null): Promise<boolean>;
+}
+
 export interface EditorViewProps {
+  ref?: Ref<EditorViewHandle>;
+  vaultMutationPending?: boolean;
   /** Ruta relativa de la nota abierta, o null si no hay nota seleccionada. */
   notePath: string | null;
   /** Lista de rutas abiertas como pestañas (solo rutas, sin caché HTML en RAM). */
@@ -89,6 +96,15 @@ export function EditorView(props: EditorViewProps) {
     onNoteClosed: props.onNoteClosed,
   });
 
+  useImperativeHandle(props.ref, () => ({
+    async prepareVaultMutation(path) {
+      const current = controller.getState();
+      if (path !== null && path !== current.activePath) return true;
+      if (current.conflict) return false;
+      return controller.flushSave();
+    },
+  }), [controller]);
+
   const showEditor = state.viewMode === "edit" || state.viewMode === "split";
   const showPreview = state.viewMode === "preview" || state.viewMode === "split";
   const workspaceClass =
@@ -125,7 +141,7 @@ export function EditorView(props: EditorViewProps) {
   const modeMeta = MODE_META[state.viewMode];
 
   return (
-    <section className="mm-editor-shell" aria-label="Área de edición de nota">
+    <section className="mm-editor-shell" aria-label="Área de edición de nota" inert={props.vaultMutationPending}>
       <EditorToolbar
         activePath={state.activePath}
         openTabs={props.openTabs}
@@ -172,7 +188,7 @@ export function EditorView(props: EditorViewProps) {
               <div className="mm-pane mm-pane--editor">
                 <MarkdownTextarea
                   value={state.draftContent}
-                  disabled={state.isLoading}
+                  disabled={state.isLoading || props.vaultMutationPending}
                   onChange={(next) => controller.updateDraft(next)}
                 />
               </div>
