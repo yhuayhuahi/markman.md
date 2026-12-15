@@ -1,8 +1,18 @@
 # Especificación de la fase 007 — Integración y QA
 
-**Rama** `007-integration-and-qa` · **Fecha** 2026-12-14 · **Estado** Borrador
+**Rama** `v2-evolution` (feature `007-integration-and-qa`) · **Fecha** 2026-12-15 · **Estado** Listo para implementar
 
-Esta fase cierra la entrega de las features 002–006 integradas en `main`. Una persona debe poder trabajar sobre una carpeta local de Markdown desde la aplicación de escritorio y seguir usando esa carpeta desde herramientas externas sin perder su borrador.
+Esta fase cierra la entrega de las features 002–006 integradas en `v2-evolution`. Una persona debe poder trabajar sobre una carpeta local de Markdown desde la aplicación de escritorio y seguir usando esa carpeta desde herramientas externas sin perder su borrador.
+
+## Clarifications
+
+### Session 2026-12-15
+
+- Q: ¿Cómo debe detectarse un conflicto cuando un archivo `.md` cambia externamente antes de que la aplicación guarde un borrador? → A: Concurrencia optimista en `VaultService` mediante token de versión (`NoteDocument.revision` / `expected_revision`) en `leer_nota`/`guardar_nota`, devolviendo un `VaultError::Conflict` sin sobreescribir el disco para que la UI ofrezca Recargar o Sobreescribir.
+- Q: ¿Cómo debe validarse el criterio de escritorio multiplataforma (Linux y Windows) para dar por cerrada la fase 007 desde este entorno Linux? → A: Ejecutar y aprobar el recorrido nativo completo en Linux (Fedora) y mantener `qa-windows.md` actualizado con el recorrido pendiente para su ejecución manual en Windows antes de publicar.
+- Q: ¿Cómo debe ejecutarse la comparación de arranque y memoria de escritorio frente a un editor basado en Electron durante las pruebas de la fase 007? → A: Automatizar las mediciones del núcleo y de escritorio de `markman.md` con fixture reproducible; ejecutar la comparativa contra un editor Electron local si está instalado, o dejar el protocolo reproducible y la tabla lista para completarla manualmente.
+- Q: ¿Debe la suite automatizada de la fase 007 incluir verificaciones explícitas de las puertas de calidad de la Constitución v2.0.0? → A: Sí, incluir pruebas/verificaciones automatizadas para todas las puertas de la Constitución v2.0.0 (Zero-Collision, comandos IPC ≤ 15 líneas sin panic!/unwrap(), path-traversal en .md y .markman/, XSS, paridad de contratos y ausencia de caché global de HTML).
+- Q: ¿Cómo debe recuperarse `VaultService` cuando el *File Watcher* encuentra un archivo temporalmente ilegible o pierde/agrupa eventos del sistema operativo? → A: Reintento acotado (2–3 intentos breves) ante errores transitorios de lectura por archivo, y reconstrucción completa de los índices en RAM desde disco ante desbordamiento del watcher o fallo persistente de reconciliación, emitiendo un evento coherente de refresco a la UI.
 
 ## Historias y criterios de aceptación
 
@@ -57,12 +67,12 @@ Como responsable de calidad, quiero reproducir las mediciones de rendimiento y c
 ## Requisitos
 
 - **FR-001** · `VaultService` coordina los doce casos de uso (`abrir_boveda`, `leer_nota`, `guardar_nota`, `crear_nota`, `eliminar_nota`, `renombrar_nota`, `previsualizar_md`, `buscar_notas`, `leer_config`, `guardar_config`, `listar_temas`, `obtener_grafo`) con almacenamiento (incluido `.markman/`), parser (wikilinks, propiedades YAML y tags), renderizador (código ` ``` `/`~~~`, HTML seguro, callouts, matemáticas), grafo unificado e índice de búsqueda. Cada mutación confirmada mantiene los índices consistentes con el disco.
-- **FR-002** · Los archivos Markdown son la fuente persistente. La previsualización no modifica la bóveda. Se conserva el aislamiento entre módulos, la escritura atómica, la validación de rutas y la sanitización de HTML.
-- **FR-003** · Los eventos externos se publican después de reconciliar el estado. Las sesiones de bóveda se aíslan incluso al reabrir la misma carpeta.
-- **FR-004** · Un guardado detecta una versión externa que ya reemplazó la versión base antes de la comprobación de escritura. Preserva borrador y disco ante conflicto. La coordinación debe documentar el límite frente a herramientas que escriben sin cooperar durante la propia comprobación y reemplazo.
+- **FR-002** · Los archivos Markdown son la fuente persistente. La previsualización no modifica la bóveda. La suite automatizada verifica explícitamente las puertas de calidad de la Constitución v2.0.0: aislamiento *Zero-Collision* entre submódulos de `vault_core` y ausencia de dependencias Tauri en el núcleo, comandos IPC de `src-tauri` con ≤ 15 líneas efectivas y cero `panic!`/`unwrap()`/`expect()` no verificados, escritura atómica, validación contra *path-traversal* (notas `.md` y `.markman/`), sanitización XSS de HTML, ausencia de caché global de HTML en RAM y paridad de tipos `domain.rs` ↔ `contracts.ts` ↔ mocks.
+- **FR-003** · Los eventos externos se publican después de reconciliar el estado. Las sesiones de bóveda se aíslan incluso al reabrir la misma carpeta. Ante errores transitorios de lectura por archivo, `VaultService` aplica un reintento acotado (2–3 intentos breves); ante desbordamiento/agrupación con pérdida de eventos del watcher o fallo persistente de reconciliación, ejecuta una reconstrucción completa de los índices en RAM desde disco y emite un evento coherente de refresco a la UI.
+- **FR-004** · Un guardado detecta una versión externa mediante concurrencia optimista en `VaultService`: `leer_nota` entrega un token de versión (`NoteDocument.revision`, huella determinista del contenido) y `guardar_nota` recibe `expected_revision` como versión base; si el archivo en disco ya no coincide antes de la escritura, `guardar_nota` devuelve un `VaultError::Conflict` sin sobreescribir el disco, preservando borrador y archivo externo para que la UI ofrezca *Recargar* o *Sobreescribir* explícitamente. La coordinación debe documentar el límite frente a herramientas que escriben sin cooperar durante la propia comprobación y reemplazo.
 - **FR-005** · La aplicación de escritorio usa el transporte nativo y monta explorador, editor y backlinks. Los tests pueden seleccionar el proveedor mock de forma explícita.
 - **FR-006** · La suite y el recorrido nativo verifican disco, errores tipados, consistencia, navegación, guardado y cambios externos.
-- **FR-007** · QA documenta el resultado de los benchmarks del núcleo y de escritorio, con el consumo del proceso de la app y sus procesos asociados medido de forma comparable.
+- **FR-007** · QA documenta el resultado de los benchmarks del núcleo y de escritorio de `markman.md` sobre un fixture reproducible, con el consumo del proceso de la app y sus procesos asociados medido de forma comparable; la comparativa frente a un editor Electron local se ejecuta automáticamente si hay un comparador disponible en la máquina o queda registrada con el mismo protocolo y tabla lista para su ejecución manual.
 
 ## Casos borde
 
@@ -70,11 +80,11 @@ Como responsable de calidad, quiero reproducir las mediciones de rendimiento y c
 - Nota activa renombrada o borrada, incluidos borradores y respuestas tardías.
 - Guardados sucesivos, cambio externo antes de que llegue el aviso y segundo cambio durante la resolución.
 - Eventos repetidos o agrupados, renombrado externo y contenido temporalmente ilegible.
-- Error de persistencia o reconciliación. La UI recibe un estado coherente y el servicio define cuándo reintentar o reconstruir desde disco.
+- Error de persistencia o reconciliación: reintento acotado (2–3 intentos breves) para lecturas transitorias y reconstrucción completa de los índices en RAM desde disco ante desbordamiento del watcher o fallo persistente, entregando siempre un estado coherente a la UI.
 
 ## Criterios de éxito
 
 - **SC-001** · Los doce casos de uso pasan sobre `tempfile`. Tras 200 mutaciones mixtas, los resultados de búsqueda (incluidos `#tag` y `prop:valor`), propiedades/etiquetas, grafo unificado (`VaultGraphSnapshot`), backlinks y enlaces rotos coinciden con una reconstrucción desde disco. FR-001, FR-002 y FR-006.
 - **SC-002** · Las pruebas de concurrencia conservan ambas versiones ante un conflicto detectado y no muestran eventos de una sesión anterior. FR-003 y FR-004.
-- **SC-003** · El recorrido completo se valida en Windows y Linux. Un cambio externo procesado actualiza el árbol en el plazo de 006, inferior a 1 s desde la emisión del núcleo. FR-003, FR-005 y FR-006.
-- **SC-004** · Quedan registrados los resultados frente a los objetivos de 004 y el comparativo de arranque y memoria de escritorio. FR-007.
+- **SC-003** · El recorrido completo se valida primero en Linux (Fedora) y mantiene `qa-windows.md` actualizado como tarea pendiente de ejecución manual en Windows antes de publicar. Un cambio externo procesado actualiza el árbol en el plazo de 006, inferior a 1 s desde la emisión del núcleo. FR-003, FR-005 y FR-006.
+- **SC-004** · Quedan registrados los resultados del núcleo frente a los objetivos de 004 y las mediciones de arranque y memoria de escritorio de `markman.md`, junto con la comparativa frente al editor Electron ejecutada localmente (si está disponible) o el protocolo reproducible y tabla lista para completarla. FR-007.

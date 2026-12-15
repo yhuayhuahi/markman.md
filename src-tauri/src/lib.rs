@@ -44,12 +44,32 @@ fn forward_vault_events<R: Runtime>(
                     eprintln!("Could not reconcile vault change {event:?}: {error}");
                     let state = app.state::<AppState>();
                     if let Ok(mut service) = state.0.lock() {
-                        let _ = service.recover_from_disk(generation);
+                        let _ = recover_after_persistent_error(
+                            &mut service,
+                            generation,
+                            &event,
+                            |refresh| {
+                                let _ = app.emit(VAULT_CHANGED_EVENT, refresh);
+                            },
+                        );
                     }
                 }
             }
         }
     });
+}
+
+fn recover_after_persistent_error(
+    service: &mut VaultService,
+    generation: u64,
+    event: &ExternalChangeEvent,
+    emit: impl FnOnce(&ExternalChangeEvent),
+) -> Result<bool, VaultError> {
+    let active = service.recover_from_disk(generation)?;
+    if active {
+        emit(event);
+    }
+    Ok(active)
 }
 
 // Keep the event at the head of the queue. The attempt owns the service lock,
@@ -282,5 +302,53 @@ mod tests {
         let guard = state.0.lock().expect("mutex should not be poisoned");
         let err = guard.read_note("index.md").expect_err("closed vault must return VaultNotOpen");
         assert!(matches!(err, VaultError::VaultNotOpen(_)));
+    }
+
+    #[test]
+    fn recover_after_persistent_error_emits_only_for_active_session() {
+        let base = std::env::temp_dir().join(format!(
+            "markman_tauri_recover_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let vault_a = base.join("vault_a");
+        let vault_b = base.join("vault_b");
+        std::fs::create_dir_all(&vault_a).expect("create vault_a");
+        std::fs::create_dir_all(&vault_b).expect("create vault_b");
+
+        let mut service = vault_core::service::VaultService::new();
+        service
+            .open_vault(vault_a.to_str().expect("utf8 path A"))
+            .expect("open vault A");
+        let (gen_a, _events) = service.take_watch_events().expect("watch events A");
+
+        std::fs::write(vault_a.join("ext.md"), "# Ext\n\nrecovered").expect("write ext");
+        let event = super::ExternalChangeEvent::Modified {
+            path: "ext.md".into(),
+        };
+        let mut emitted = Vec::new();
+        let active = super::recover_after_persistent_error(&mut service, gen_a, &event, |ev| {
+            emitted.push(ev.clone());
+        })
+        .expect("recover active session");
+        assert!(active);
+        assert_eq!(emitted, vec![event.clone()]);
+
+        // Switch to vault B so gen_a becomes stale; recovery must return false and emit nothing.
+        service
+            .open_vault(vault_b.to_str().expect("utf8 path B"))
+            .expect("open vault B");
+        let mut emitted_stale = Vec::new();
+        let stale = super::recover_after_persistent_error(&mut service, gen_a, &event, |ev| {
+            emitted_stale.push(ev.clone());
+        })
+        .expect("recover stale session");
+        assert!(!stale);
+        assert!(emitted_stale.is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

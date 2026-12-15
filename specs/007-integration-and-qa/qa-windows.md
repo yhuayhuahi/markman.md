@@ -1,8 +1,26 @@
 # QA de integración en Windows
 
-**Fecha** 2026-12-14 · **Base probada** `4146dce` · **Equipo** Windows NT 10.0.26300.0, Intel Core i7-13620H · **Toolchain** Rust 1.100.1, Node 26.2.0
+**Fecha** *(pendiente de ejecución manual en Windows)* · **Base probada** `v2-evolution` · **Estado** `[PENDIENTE — T023]`
 
-## Recorrido de escritorio
+## `QaRunRecord` (plantilla Windows)
+
+- **`platform`**: `windows-x86_64`
+- **`os_version`**: `<por completar en Windows>`
+- **`commit`**: `<commit al ejecutar T023>`
+- **`date`**: `<YYYY-MM-DD>`
+- **`suite_results`**: `<resultado de cargo test --workspace, npm run typecheck, npm run build, npm test>`
+- **`manual_steps`**: `Checklist v2 pendiente de ejecución manual (T023)`
+
+## Checklist nativo v2 y puertas de Constitución (pendiente en Windows)
+
+| Paso | Comprobación | Estado |
+|---|---|---|
+| 1 | Selector nativo (`seleccionarCarpeta`), explorador dividido, Quick Switcher (`Ctrl+O`), Command Palette (`Ctrl+P`) y calendario diario | [ ] Pendiente (T023) |
+| 2 | Rotación Live Preview / Lectura / Fuente estilizada, autosave, `.markman/`, propiedades y panel Outline | [ ] Pendiente (T023) |
+| 3 | Bloques ` ``` `/`~~~`, callouts, matemáticas, grafo interactivo con filtro de etiquetas, búsqueda (`#tag`, `prop:valor`), wikilinks/backlinks, renombrado/borrado y cambio externo `< 1 s` con conflicto | [ ] Pendiente (T023) |
+| 4 | Puertas automatizadas de Constitución v2.0.0 (`cargo test -p vault_core --test constitution_gates`) | [ ] Pendiente de re-ejecución en Windows |
+
+## Recorrido de escritorio (histórico 001–004)
 
 Se ejecutó `markman_app.exe` en modo release con `tauri/custom-protocol` y el frontend compilado. Los cambios se hicieron sobre una carpeta local de QA con archivos Markdown reales, desde la interfaz y desde PowerShell.
 
@@ -78,6 +96,10 @@ El arranque mide desde el lanzamiento hasta el primer `MainWindowHandle` válido
 
 1. Compilar el frontend con Node 26.2.0 y ejecutar `cargo build --release --locked -p markman_app --features tauri/custom-protocol`. Si la compilación se hace en un checkout temporal, copiar también su `dist`.
 2. Crear la misma carpeta de datos para ambas aplicaciones.
+
+## Límite de coordinación frente a herramientas externas
+
+`markman.md` detecta conflictos mediante concurrencia optimista (`expected_revision` sobre `NoteDocument.revision`) y persiste cada guardado de forma atómica (`temporal + rename`). Si una herramienta externa no cooperativa escribe sobre el mismo archivo exactamente durante la microventana entre la comprobación de revisión y el reemplazo atómico en el sistema de archivos, Windows/NTFS serializará una de las dos operaciones sin bloqueo exclusivo cooperativo; el watcher notificará el estado resultante en el siguiente ciclo para que el usuario recargue o sobreescriba con seguridad.
 
 ```powershell
 $vault = Join-Path (Get-Location) 'benchmark-vault'

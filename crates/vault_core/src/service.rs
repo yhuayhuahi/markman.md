@@ -1,6 +1,5 @@
 //! Coordinates storage, Markdown, links and search for the active vault.
 
-use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
 
 use crate::domain::{
@@ -82,8 +81,14 @@ impl VaultService {
                 Err(_) if tolerate_unreadable => continue,
                 Err(error) => return Err(error),
             };
-            graph.upsert_note(path, &self.parser.extract_wikilinks(&content), &[]);
-            search.upsert_note(path, &note_title(path, &content), &content);
+            let links = self.parser.extract_wikilinks(&content);
+            let properties = self.parser.extract_properties(&content);
+            let tags = self.parser.extract_tags(&content);
+            let title = note_title(path, &content);
+            graph.upsert_note(path, &links, &[]);
+            graph.upsert_note_tags(path, &tags);
+            search.upsert_note(path, &title, &content);
+            search.upsert_note_metadata(path, &tags, &properties);
         }
         Ok((graph, search))
     }
@@ -246,9 +251,14 @@ impl VaultService {
         {
             paths.insert(index, path.into());
         }
-        self.graph
-            .upsert_note(path, &self.parser.extract_wikilinks(content), &[]);
-        self.search.upsert_note(path, &note_title(path, content), content);
+        let links = self.parser.extract_wikilinks(content);
+        let properties = self.parser.extract_properties(content);
+        let tags = self.parser.extract_tags(content);
+        let title = note_title(path, content);
+        self.graph.upsert_note(path, &links, &[]);
+        self.graph.upsert_note_tags(path, &tags);
+        self.search.upsert_note(path, &title, content);
+        self.search.upsert_note_metadata(path, &tags, &properties);
     }
 
     fn remove_from_indexes(&mut self, path: &str) {
@@ -262,12 +272,14 @@ impl VaultService {
     }
 
     fn document(&self, path: String, content: String) -> NoteDocument {
+        let properties = self.parser.extract_properties(&content);
+        let tags = self.parser.extract_tags(&content);
         NoteDocument {
             title: note_title(&path, &content),
             html: self.preview_markdown(&content),
             revision: note_revision(&content),
-            properties: BTreeMap::new(),
-            tags: Vec::new(),
+            properties,
+            tags,
             backlinks: self.graph.backlinks_for(&path),
             broken_links: self.graph.broken_links_for(&path),
             path,
@@ -286,8 +298,26 @@ fn collect_note_paths(node: &VaultNode, paths: &mut Vec<String>) {
     }
 }
 
-fn note_title(path: &str, content: &str) -> String {
+fn strip_leading_frontmatter(content: &str) -> &str {
+    let Some(rest) = content
+        .strip_prefix("---\r\n")
+        .or_else(|| content.strip_prefix("---\n"))
+    else {
+        return content;
+    };
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+        offset += line.len();
+        if trimmed == "---" || trimmed == "..." {
+            return &rest[offset..];
+        }
+    }
     content
+}
+
+fn note_title(path: &str, content: &str) -> String {
+    strip_leading_frontmatter(content)
         .lines()
         .filter_map(|line| line.strip_prefix('#'))
         .filter(|heading| heading.starts_with(char::is_whitespace))
