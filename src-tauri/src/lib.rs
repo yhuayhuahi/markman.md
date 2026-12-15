@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use vault_core::domain::{ExternalChangeEvent, VaultError};
 use vault_core::service::VaultService;
 
@@ -16,28 +16,45 @@ fn lock_error() -> VaultError {
 
 /// Relays watcher events to the UI. The thread ends when the receiver disconnects,
 /// which happens when another vault is opened.
-pub fn forward_vault_events<R: Runtime>(app: AppHandle<R>, events: Receiver<ExternalChangeEvent>) {
+fn forward_vault_events<R: Runtime>(
+    app: AppHandle<R>,
+    generation: u64,
+    events: Receiver<ExternalChangeEvent>,
+) {
     std::thread::spawn(move || {
         for event in events {
-            // Emitting only fails while the app is shutting down.
-            let _ = app.emit(VAULT_CHANGED_EVENT, event);
+            let state = app.state::<AppState>();
+            let Ok(mut service) = state.0.lock() else { return };
+            match service.reconcile_external_change(generation, &event) {
+                Ok(true) => {
+                    // Queue the event before another command can replace this vault.
+                    let _ = app.emit(VAULT_CHANGED_EVENT, event);
+                }
+                Ok(false) => return,
+                Err(error) => eprintln!("Could not process vault change: {error}"),
+            }
         }
     });
 }
 
 mod commands {
-    use tauri::State;
+    use tauri::{AppHandle, State};
     use vault_core::domain::{NoteDocument, SearchHit, VaultError, VaultNode};
 
-    use crate::{lock_error, AppState};
+    use crate::{AppState, forward_vault_events, lock_error};
 
     #[tauri::command(rename_all = "snake_case")]
     pub fn abrir_boveda(
+        app: AppHandle,
         state: State<'_, AppState>,
         root_path: String,
     ) -> Result<VaultNode, VaultError> {
         let mut svc = state.0.lock().map_err(|_| lock_error())?;
-        svc.open_vault(&root_path)
+        let tree = svc.open_vault(&root_path)?;
+        if let Some((generation, events)) = svc.take_watch_events() {
+            forward_vault_events(app, generation, events);
+        }
+        Ok(tree)
     }
 
     #[tauri::command(rename_all = "snake_case")]

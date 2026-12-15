@@ -80,3 +80,31 @@ fn save_rejects_a_stale_revision_before_watcher_delivery() {
     assert_ne!(saved.revision, current.revision);
     assert_eq!(fs::read_to_string(path).unwrap(), "draft");
 }
+
+#[test]
+fn watcher_updates_search_and_rejects_an_event_from_a_previous_session() {
+    use std::time::{Duration, Instant};
+    use vault_core::domain::ExternalChangeEvent;
+
+    let vault = tempdir().unwrap();
+    let path = vault.path().join("source.md");
+    fs::write(&path, "# Source").unwrap();
+    let mut service = VaultService::new();
+    service.open_vault(vault.path().to_str().unwrap()).unwrap();
+    let (generation, events) = service.take_watch_events().unwrap();
+
+    fs::write(path, "# Source\n\nchangedoutside").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let event = loop {
+        let event = events.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+        if event == (ExternalChangeEvent::Modified { path: "source.md".into() }) {
+            break event;
+        }
+    };
+    assert!(service.reconcile_external_change(generation, &event).unwrap());
+    assert_eq!(service.search_notes("changedoutside").unwrap()[0].path, "source.md");
+
+    // Reopening the same path is also a new session.
+    service.open_vault(vault.path().to_str().unwrap()).unwrap();
+    assert!(!service.reconcile_external_change(generation, &event).unwrap());
+}

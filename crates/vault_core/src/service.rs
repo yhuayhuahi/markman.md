@@ -1,6 +1,9 @@
 //! Coordinates storage, Markdown, links and search for the active vault.
 
+use std::sync::mpsc::Receiver;
+
 use crate::domain::{
+    ExternalChangeEvent,
     LinkGraph, MarkdownRenderer, NoteDocument, SearchHit, SearchIndex, VaultError, VaultNode,
     VaultStorage, WikiLinkParser,
 };
@@ -18,6 +21,8 @@ pub struct VaultService {
     graph: MemoryLinkGraph,
     search: MemorySearchIndex,
     paths: Option<Vec<String>>,
+    generation: u64,
+    events: Option<Receiver<ExternalChangeEvent>>,
 }
 
 impl VaultService {
@@ -28,6 +33,7 @@ impl VaultService {
     pub fn open_vault(&mut self, root_path: &str) -> Result<VaultNode, VaultError> {
         let mut storage = LocalVaultStorage::default();
         let tree = storage.open_vault(root_path)?;
+        let events = storage.watch_events()?;
         let mut paths = Vec::new();
         collect_note_paths(&tree, &mut paths);
         paths.sort_unstable();
@@ -45,7 +51,68 @@ impl VaultService {
         self.graph = graph;
         self.search = search;
         self.paths = Some(paths);
+        self.generation = self.generation.wrapping_add(1);
+        self.events = Some(events);
         Ok(tree)
+    }
+
+    /// Transfers the active session's receiver to the desktop adapter.
+    pub fn take_watch_events(&mut self) -> Option<(u64, Receiver<ExternalChangeEvent>)> {
+        self.events.take().map(|events| (self.generation, events))
+    }
+
+    /// Updates derived state before an external event is published.
+    /// Returns false when the event belongs to a closed session.
+    pub fn reconcile_external_change(
+        &mut self,
+        generation: u64,
+        event: &ExternalChangeEvent,
+    ) -> Result<bool, VaultError> {
+        if generation != self.generation || self.paths.is_none() {
+            return Ok(false);
+        }
+        match event {
+            ExternalChangeEvent::Created { path } | ExternalChangeEvent::Modified { path } => {
+                self.refresh_external_path(path)?;
+            }
+            ExternalChangeEvent::Deleted { path } => {
+                self.refresh_external_path(path)?;
+            }
+            ExternalChangeEvent::Renamed { old_path, new_path } => {
+                self.refresh_external_path(new_path)?;
+                self.refresh_external_path(old_path)?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn refresh_external_path(&mut self, path: &str) -> Result<(), VaultError> {
+        match self.storage.read_note(path) {
+            Ok(content) => self.index_note(path, &content),
+            Err(VaultError::NotFound(_)) | Err(VaultError::InvalidName(_)) => {
+                let prefix = format!("{path}/");
+                let removed = self.paths.as_deref().unwrap_or_default()
+                    .iter()
+                    .filter(|candidate| candidate.as_str() == path || candidate.starts_with(&prefix))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if !removed.is_empty() {
+                    // A folder event can precede or follow its child events.
+                    // Keep descendants that are still present in the current tree.
+                    let tree = self.storage.scan_tree()?;
+                    let mut current = Vec::new();
+                    collect_note_paths(&tree, &mut current);
+                    current.sort_unstable();
+                    for old_path in removed {
+                        if current.binary_search(&old_path).is_err() {
+                            self.remove_from_indexes(&old_path);
+                        }
+                    }
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     pub fn read_note(&self, relative_path: &str) -> Result<NoteDocument, VaultError> {
