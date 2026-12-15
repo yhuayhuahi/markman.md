@@ -15,6 +15,8 @@ pub struct NoteDocument {
     pub title: String,
     /// Raw UTF-8 Markdown source.
     pub content: String,
+    /// Opaque content revision to send with a subsequent save.
+    pub revision: String,
     /// Sanitized rendered HTML for preview/reading.
     pub html: String,
     /// Normalized relative paths of notes linking to this note.
@@ -79,6 +81,8 @@ pub enum VaultError {
     VaultNotOpen(String),
     #[error("I/O error: {0}")]
     IoError(String),
+    #[error("Note changed since it was read: {0}")]
+    Conflict(String),
 }
 
 /// Boundary for local vault scanning, atomic persistence, and file watching.
@@ -133,6 +137,7 @@ mod tests {
             path: "projects/alpha.md".into(),
             title: "Alpha".into(),
             content: "# Alpha\nSee [[beta]] and [[missing]].".into(),
+            revision: "test-revision".into(),
             html: "<h1>Alpha</h1>".into(),
             backlinks: vec!["index.md".into()],
             broken_links: vec!["missing".into()],
@@ -143,6 +148,7 @@ mod tests {
 
         let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
         assert_eq!(value["path"], "projects/alpha.md");
+        assert_eq!(value["revision"], "test-revision");
         assert_eq!(value["backlinks"][0], "index.md");
         assert_eq!(value["broken_links"][0], "missing");
     }
@@ -244,6 +250,10 @@ mod tests {
             (
                 VaultError::IoError("disk full".into()),
                 r#"{"code":"IoError","message":"disk full"}"#,
+            ),
+            (
+                VaultError::Conflict("alpha.md".into()),
+                r#"{"code":"Conflict","message":"alpha.md"}"#,
             ),
         ];
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ipcClient, seleccionarCarpeta, type VaultIpcClient } from "../../services/ipc.ts";
 import type { VaultNode } from "../../types/contracts.ts";
 import { FileTree } from "./FileTree.tsx";
@@ -13,6 +13,8 @@ export interface SidebarProps {
   onVaultOpened?: (tree: VaultNode) => void;
   onNoteRenamed?: (oldPath: string, newPath: string) => void;
   onNoteDeleted?: (path: string) => void;
+  beforeVaultMutation?: (path: string | null) => Promise<boolean>;
+  onBusyChange?: (busy: boolean) => void;
   ipc?: VaultIpcClient;
   pickFolder?: () => Promise<string | null>;
 }
@@ -28,6 +30,8 @@ export function Sidebar({
   onVaultOpened,
   onNoteRenamed,
   onNoteDeleted,
+  beforeVaultMutation,
+  onBusyChange,
   ipc = ipcClient,
   pickFolder = seleccionarCarpeta,
 }: SidebarProps) {
@@ -37,6 +41,8 @@ export function Sidebar({
   const [folder, setFolder] = useState("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
 
   useEffect(() => {
     let disposed = false;
@@ -48,7 +54,8 @@ export function Sidebar({
       .then((stop) => {
         if (disposed) stop();
         else unsubscribe = stop;
-      });
+      })
+      .catch((reason) => { if (!disposed) setError(errorMessage(reason)); });
     return () => {
       disposed = true;
       unsubscribe?.();
@@ -56,6 +63,10 @@ export function Sidebar({
   }, [ipc]);
 
   async function run(action: () => Promise<void>) {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    onBusyChange?.(true);
     setError(null);
     try {
       await action();
@@ -63,6 +74,16 @@ export function Sidebar({
     } catch (reason) {
       // The dialog stays open so the user can correct the name.
       setError(errorMessage(reason));
+    } finally {
+      running.current = false;
+      setBusy(false);
+      onBusyChange?.(false);
+    }
+  }
+
+  async function prepareMutation(path: string | null) {
+    if (beforeVaultMutation && !(await beforeVaultMutation(path))) {
+      throw { code: "Conflict", message: "Resuelve los cambios pendientes de la nota abierta e inténtalo de nuevo." };
     }
   }
 
@@ -70,6 +91,7 @@ export function Sidebar({
     void run(async () => {
       const root = await pickFolder();
       if (root === null) return;
+      await prepareMutation(null);
       const opened = await ipc.abrir_boveda(root);
       setTree(opened);
       setVaultKey((key) => key + 1);
@@ -91,6 +113,7 @@ export function Sidebar({
     if (!dialog) return;
     void run(async () => {
       if (dialog.kind === "delete") {
+        await prepareMutation(dialog.path);
         await ipc.eliminar_nota(dialog.path);
         setTree((current) => current && applyChange(current, { kind: "Deleted", path: dialog.path }));
         onNoteDeleted?.(dialog.path);
@@ -103,6 +126,7 @@ export function Sidebar({
         setTree((current) => current && applyChange(current, { kind: "Created", path: note.path }));
         onSelectNote(note.path);
       } else {
+        await prepareMutation(dialog.path);
         const note = await ipc.renombrar_nota(dialog.path, target);
         setTree(
           (current) =>
@@ -121,7 +145,7 @@ export function Sidebar({
   }
 
   return (
-    <aside className="mm-sidebar">
+    <aside className="mm-sidebar" inert={busy}>
       <header>
         <button type="button" onClick={openVault}>
           {tree ? tree.name : "Abrir bóveda"}

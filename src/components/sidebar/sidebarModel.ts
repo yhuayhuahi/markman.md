@@ -20,6 +20,7 @@ const MESSAGES: Record<VaultErrorCode, string> = {
   InvalidName: "Nombre no válido",
   VaultNotOpen: "No hay ninguna bóveda abierta",
   IoError: "Error al acceder al disco",
+  Conflict: "La nota cambió en disco",
 };
 
 export function errorMessage(error: unknown): string {

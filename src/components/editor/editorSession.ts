@@ -108,6 +108,8 @@ export class EditorSessionController {
   private previewTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  private reloadRequest = 0;
+  private pendingSave: Promise<boolean> | null = null;
 
   constructor(options: EditorSessionOptions) {
     this.ipc = options.ipc;
@@ -190,10 +192,11 @@ export class EditorSessionController {
       return true;
     }
 
-    if (this.state.activePath !== null && this.isDirty() && this.state.conflict === null) {
-      const flushed = await this.flushSave();
+    if (this.state.activePath !== null) {
+      const currentPath = this.state.activePath;
+      const flushed = await this.flushBeforeNavigate();
       if (!flushed) {
-        this.callbacks.onActivePathChange?.(this.state.activePath);
+        this.callbacks.onActivePathChange?.(currentPath);
         return false;
       }
     }
@@ -279,7 +282,8 @@ export class EditorSessionController {
    */
   async flushBeforeNavigate(): Promise<boolean> {
     if (this.state.activePath === null) return true;
-    if (!this.isDirty() || this.state.conflict !== null) return true;
+    if (this.state.conflict !== null) return false;
+    if (!this.isDirty() && this.pendingSave === null) return true;
     return this.flushSave();
   }
 
@@ -363,17 +367,35 @@ export class EditorSessionController {
 
   async flushSave(): Promise<boolean> {
     this.clearSaveTimer();
+    const epoch = this.state.sessionEpoch;
+    while (this.pendingSave !== null) {
+      if (!(await this.pendingSave) || this.state.sessionEpoch !== epoch) return false;
+    }
+    if (this.state.conflict) return false;
+    if (!this.isDirty()) return true;
+    const save = this.persistDraft();
+    this.pendingSave = save;
+    try {
+      return await save;
+    } finally {
+      this.pendingSave = null;
+    }
+  }
+
+  private async persistDraft(): Promise<boolean> {
     if (this.disposed || this.state.activePath === null) return false;
 
     const targetPath = this.state.activePath;
     const reqEpoch = this.state.sessionEpoch;
     const reqVer = this.state.editVersion;
     const reqContent = this.state.draftContent;
+    const revision = this.state.note?.revision;
+    if (revision === undefined) return false;
 
     this.setState({ saveStatus: { kind: "saving" } });
 
     try {
-      const doc = await this.ipc.guardar_nota(targetPath, reqContent);
+      const doc = await this.ipc.guardar_nota(targetPath, reqContent, revision);
       if (this.disposed || this.state.sessionEpoch !== reqEpoch) {
         return false;
       }
@@ -399,10 +421,15 @@ export class EditorSessionController {
       if (this.disposed || this.state.sessionEpoch !== reqEpoch) {
         return false;
       }
+      const error = toVaultError(err);
+      if (error.code === "Conflict") {
+        this.clearSaveTimer();
+        this.setState({ conflict: { kind: "modified", path: targetPath } });
+      }
       this.setState({
         saveStatus: {
           kind: "error",
-          error: toVaultError(err),
+          error,
           failedAction: "save",
         },
       });
@@ -549,10 +576,25 @@ export class EditorSessionController {
 
   private async reloadCurrentNote(path: string): Promise<void> {
     this.clearTimers();
-    const reqEpoch = this.state.sessionEpoch;
+    const request = ++this.reloadRequest;
+    const { sessionEpoch, editVersion, savedVersion, conflict } = this.state;
+    const isCurrent = () =>
+      !this.disposed &&
+      this.reloadRequest === request &&
+      this.state.sessionEpoch === sessionEpoch &&
+      this.state.activePath === path &&
+      this.state.conflict === conflict;
+
     try {
       const doc = await this.ipc.leer_nota(path);
-      if (this.disposed || this.state.sessionEpoch !== reqEpoch) return;
+      if (!isCurrent()) return;
+      if (this.state.editVersion !== editVersion || this.state.savedVersion !== savedVersion) {
+        if (this.isDirty()) {
+          this.clearSaveTimer();
+          if (!conflict) this.setState({ conflict: { kind: "modified", path } });
+        }
+        return;
+      }
       const nextVer = this.state.editVersion + 1;
       this.setState({
         activePath: doc.path,
@@ -569,7 +611,7 @@ export class EditorSessionController {
       });
       this.callbacks.onDocumentChange?.(doc);
     } catch (err) {
-      if (this.disposed || this.state.sessionEpoch !== reqEpoch) return;
+      if (!isCurrent() || this.state.editVersion !== editVersion || this.state.savedVersion !== savedVersion) return;
       this.setState({
         saveStatus: {
           kind: "error",
@@ -615,8 +657,21 @@ export class EditorSessionController {
       await this.recreateDeletedNote();
       return;
     }
-    this.setState({ conflict: null });
-    await this.flushSave();
+    const conflict = this.state.conflict;
+    const path = conflict.kind === "renamed" ? conflict.newPath : conflict.path;
+    try {
+      const latest = await this.ipc.leer_nota(path);
+      if (this.state.conflict !== conflict || this.state.activePath !== path) return;
+      this.setState({ conflict: null, note: latest, lastSavedContent: latest.content });
+      if (this.isDirty()) {
+        await this.flushSave();
+      } else {
+        await this.reloadCurrentNote(path);
+      }
+    } catch (error) {
+      if (this.state.conflict !== conflict) return;
+      this.setState({ saveStatus: { kind: "error", error: toVaultError(error), failedAction: "save" } });
+    }
   }
 
   async recreateDeletedNote(): Promise<void> {

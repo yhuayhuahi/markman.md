@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import {
+  IPC_MODE,
   abrir_boveda,
   buscar_notas,
   crear_nota,
+  createTauriIpcClient,
   eliminar_nota,
   emitMockVaultChange,
   guardar_nota,
@@ -50,7 +52,7 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
 
     // guardar_nota ALWAYS returns NotFound when target note does not exist
     await assert.rejects(
-      () => guardar_nota("no-existe.md", "# Nuevo"),
+      () => guardar_nota("no-existe.md", "# Nuevo", ""),
       (err: unknown) => isVaultError(err) && err.code === "NotFound",
     );
 
@@ -60,6 +62,7 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
     const saved = await guardar_nota(
       "notes/nueva.md",
       "# Nueva Editada\nTexto clave",
+      created.revision,
     );
     assert.equal(saved.title, "Nueva Editada");
 
@@ -126,7 +129,7 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
 
   it("matches Rust domain.rs golden JSON wire shapes 1:1", () => {
     const note: NoteDocument = JSON.parse(
-      `{"path":"projects/alpha.md","title":"Alpha","content":"# Alpha","html":"<h1>Alpha</h1>","backlinks":["index.md"],"broken_links":["missing"]}`,
+      `{"path":"projects/alpha.md","title":"Alpha","content":"# Alpha","revision":"test-revision","html":"<h1>Alpha</h1>","backlinks":["index.md"],"broken_links":["missing"]}`,
     );
     assert.equal(note.path, "projects/alpha.md");
 
@@ -163,6 +166,7 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
       JSON.parse(`{"code":"InvalidName","message":"bad?.md"}`),
       JSON.parse(`{"code":"VaultNotOpen","message":"No vault is currently open"}`),
       JSON.parse(`{"code":"IoError","message":"disk full"}`),
+      JSON.parse(`{"code":"Conflict","message":"alpha.md"}`),
     ];
     assert.deepEqual(
       errors.map((err) => err.code),
@@ -173,10 +177,84 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
         "InvalidName",
         "VaultNotOpen",
         "IoError",
+        "Conflict",
       ],
     );
     for (const err of errors) {
       assert.equal(isVaultError(err), true);
     }
+  });
+
+  it("rejects stale expected_revision with Conflict in MockVaultProvider", async () => {
+    await abrir_boveda("/tmp/demo-vault");
+    const created = await crear_nota("notes/conflict.md", "v1");
+    await guardar_nota("notes/conflict.md", "v2", created.revision);
+
+    await assert.rejects(
+      () => guardar_nota("notes/conflict.md", "v3", created.revision),
+      (err: unknown) => isVaultError(err) && err.code === "Conflict",
+    );
+  });
+
+  it("verifies createTauriIpcClient command names, args, error wrapping, and event channel", async () => {
+    assert.equal(IPC_MODE, "mock");
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+    const listeners: Array<(event: { payload: ExternalChangeEvent }) => void> = [];
+    let unsubscribed = false;
+
+    const client = createTauriIpcClient({
+      async invoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
+        calls.push({ command, args });
+        if (command === "eliminar_nota" && args.path === "fail-typed") {
+          throw { code: "NotFound", message: "missing" };
+        }
+        if (command === "eliminar_nota" && args.path === "fail-raw") {
+          throw new Error("transport down");
+        }
+        return undefined as T;
+      },
+      async listen<T>(_event: string, handler: (event: { payload: T }) => void) {
+        listeners.push(handler as (event: { payload: ExternalChangeEvent }) => void);
+        return () => {
+          unsubscribed = true;
+        };
+      },
+    });
+
+    await client.abrir_boveda("/vault");
+    await client.leer_nota("a.md");
+    await client.guardar_nota("a.md", "body", "rev-1");
+    await client.crear_nota("b.md", "new");
+    await client.renombrar_nota("b.md", "c.md");
+    await client.previsualizar_md("# H1");
+    await client.buscar_notas("H1");
+    await client.eliminar_nota("c.md");
+
+    assert.deepEqual(calls, [
+      { command: "abrir_boveda", args: { root_path: "/vault" } },
+      { command: "leer_nota", args: { path: "a.md" } },
+      { command: "guardar_nota", args: { path: "a.md", content: "body", expected_revision: "rev-1" } },
+      { command: "crear_nota", args: { path: "b.md", content: "new" } },
+      { command: "renombrar_nota", args: { old_path: "b.md", new_path: "c.md" } },
+      { command: "previsualizar_md", args: { content: "# H1" } },
+      { command: "buscar_notas", args: { query: "H1" } },
+      { command: "eliminar_nota", args: { path: "c.md" } },
+    ]);
+
+    await assert.rejects(
+      () => client.eliminar_nota("fail-typed"),
+      (err: unknown) => isVaultError(err) && err.code === "NotFound",
+    );
+    await assert.rejects(
+      () => client.eliminar_nota("fail-raw"),
+      (err: unknown) => isVaultError(err) && err.code === "IoError",
+    );
+
+    const received: ExternalChangeEvent[] = [];
+    const unsub = await client.subscribeVaultChanged((ev) => received.push(ev));
+    for (const fn of listeners) fn({ payload: { kind: "Modified", path: "a.md" } });
+    assert.deepEqual(received, [{ kind: "Modified", path: "a.md" }]);
+    unsub();
+    assert.equal(unsubscribed, true);
   });
 });

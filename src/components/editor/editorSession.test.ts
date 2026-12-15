@@ -91,13 +91,14 @@ test("US2: dual-speed debounce calls previsualizar_md only in split (~120ms) and
   let saveCalls = 0;
   const spyIpc = {
     ...ipcClient,
+    leer_nota: ipcClient.leer_nota.bind(ipcClient),
     previsualizar_md: async (content: string) => {
       previewCalls += 1;
       return ipcClient.previsualizar_md(content);
     },
-    guardar_nota: async (path: string, content: string) => {
+    guardar_nota: async (path: string, content: string, revision: string) => {
       saveCalls += 1;
-      return ipcClient.guardar_nota(path, content);
+      return ipcClient.guardar_nota(path, content, revision);
     },
   };
 
@@ -151,12 +152,13 @@ test("US2: out-of-order async responses never overwrite newer draftContent or re
   let resolveFirstSave: ((doc: Awaited<ReturnType<typeof ipcClient.guardar_nota>>) => void) | null = null;
   const delayedIpc = {
     ...ipcClient,
-    guardar_nota: (path: string, content: string) =>
+    leer_nota: ipcClient.leer_nota.bind(ipcClient),
+    guardar_nota: (path: string, content: string, revision: string) =>
       new Promise<Awaited<ReturnType<typeof ipcClient.guardar_nota>>>((resolve) => {
         if (content === "# V1") {
           resolveFirstSave = resolve;
         } else {
-          void ipcClient.guardar_nota(path, content).then(resolve);
+          void ipcClient.guardar_nota(path, content, revision).then(resolve);
         }
       }),
   };
@@ -180,6 +182,7 @@ test("US2: out-of-order async responses never overwrite newer draftContent or re
     title: "V1",
     content: "# V1",
     html: "<h1>V1</h1>",
+    revision: "# V1",
     backlinks: [],
     broken_links: [],
   });
@@ -197,11 +200,12 @@ test("US2 / FR-008: prop-driven switch flushes dirty draft; on VaultError aborts
   let failSave = true;
   const failingIpc = {
     ...ipcClient,
-    guardar_nota: async (path: string, content: string) => {
+    leer_nota: ipcClient.leer_nota.bind(ipcClient),
+    guardar_nota: async (path: string, content: string, revision: string) => {
       if (failSave) {
         throw { code: "IoError", message: "Disco lleno" };
       }
-      return ipcClient.guardar_nota(path, content);
+      return ipcClient.guardar_nota(path, content, revision);
     },
   };
 
@@ -286,7 +290,7 @@ test("US4: vault-changed Modified auto-reloads when clean and pauses autosave wi
 
   await ctrl.openNote("index.md");
   // External edit on disk while clean
-  await ipcClient.guardar_nota("index.md", "# Externo limpio");
+  await ipcClient.guardar_nota("index.md", "# Externo limpio", (await ipcClient.leer_nota("index.md")).revision);
   emitMockVaultChange({ kind: "Modified", path: "index.md" });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(ctrl.getState().draftContent, "# Externo limpio");
@@ -294,7 +298,7 @@ test("US4: vault-changed Modified auto-reloads when clean and pauses autosave wi
 
   // Now dirty locally: external Created/Modified must trigger conflict and preserve draft
   ctrl.updateDraft("# Mi borrador local");
-  await ipcClient.guardar_nota("index.md", "# Externo conflictivo");
+  await ipcClient.guardar_nota("index.md", "# Externo conflictivo", (await ipcClient.leer_nota("index.md")).revision);
   emitMockVaultChange({ kind: "Created", path: "index.md" });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(ctrl.getState().conflict?.kind, "modified");
@@ -338,7 +342,7 @@ test("US4: vault-changed Renamed(active -> new_path) updates activePath, notifie
   assert.equal((await ipcClient.leer_nota("home.md")).content, "# Borrador antes de renombrar");
 
   // Clean Renamed(other -> activePath) reloads like Modified
-  await ipcClient.guardar_nota("home.md", "# Sobrescrito por rename");
+  await ipcClient.guardar_nota("home.md", "# Sobrescrito por rename", (await ipcClient.leer_nota("home.md")).revision);
   await ctrl.handleVaultChanged({
     kind: "Renamed",
     old_path: "otro.md",

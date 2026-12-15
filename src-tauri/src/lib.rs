@@ -2,7 +2,8 @@
 
 use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
-use tauri::{AppHandle, Emitter, Runtime};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use vault_core::domain::{ExternalChangeEvent, VaultError};
 use vault_core::service::VaultService;
 
@@ -16,28 +17,74 @@ fn lock_error() -> VaultError {
 
 /// Relays watcher events to the UI. The thread ends when the receiver disconnects,
 /// which happens when another vault is opened.
-pub fn forward_vault_events<R: Runtime>(app: AppHandle<R>, events: Receiver<ExternalChangeEvent>) {
+fn forward_vault_events<R: Runtime>(
+    app: AppHandle<R>,
+    generation: u64,
+    events: Receiver<ExternalChangeEvent>,
+) {
     std::thread::spawn(move || {
         for event in events {
-            // Emitting only fails while the app is shutting down.
-            let _ = app.emit(VAULT_CHANGED_EVENT, event);
+            let result = retry_reconciliation(
+                || {
+                    let state = app.state::<AppState>();
+                    let Ok(mut service) = state.0.lock() else { return Ok(false) };
+                    let active = service.reconcile_external_change(generation, &event)?;
+                    if active {
+                        // Queue the event before another command can replace this vault.
+                        let _ = app.emit(VAULT_CHANGED_EVENT, &event);
+                    }
+                    Ok(active)
+                },
+                std::thread::sleep,
+            );
+            match result {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    eprintln!("Could not reconcile vault change {event:?}: {error}");
+                    let state = app.state::<AppState>();
+                    if let Ok(mut service) = state.0.lock() {
+                        let _ = service.recover_from_disk(generation);
+                    }
+                }
+            }
         }
     });
 }
 
+// Keep the event at the head of the queue. The attempt owns the service lock,
+// so commands and vault switches can proceed during the wait.
+fn retry_reconciliation(
+    mut attempt: impl FnMut() -> Result<bool, VaultError>,
+    mut wait: impl FnMut(Duration),
+) -> Result<bool, VaultError> {
+    for delay in [50, 150, 300].map(Duration::from_millis) {
+        match attempt() {
+            Err(VaultError::IoError(_)) => wait(delay),
+            result => return result,
+        }
+    }
+    attempt()
+}
+
 mod commands {
-    use tauri::State;
+    use tauri::{AppHandle, State};
     use vault_core::domain::{NoteDocument, SearchHit, VaultError, VaultNode};
 
-    use crate::{lock_error, AppState};
+    use crate::{AppState, forward_vault_events, lock_error};
 
     #[tauri::command(rename_all = "snake_case")]
     pub fn abrir_boveda(
+        app: AppHandle,
         state: State<'_, AppState>,
         root_path: String,
     ) -> Result<VaultNode, VaultError> {
         let mut svc = state.0.lock().map_err(|_| lock_error())?;
-        svc.open_vault(&root_path)
+        let tree = svc.open_vault(&root_path)?;
+        if let Some((generation, events)) = svc.take_watch_events() {
+            forward_vault_events(app, generation, events);
+        }
+        Ok(tree)
     }
 
     #[tauri::command(rename_all = "snake_case")]
@@ -54,9 +101,10 @@ mod commands {
         state: State<'_, AppState>,
         path: String,
         content: String,
+        expected_revision: String,
     ) -> Result<NoteDocument, VaultError> {
         let mut svc = state.0.lock().map_err(|_| lock_error())?;
-        svc.save_note(&path, &content)
+        svc.save_note(&path, &content, &expected_revision)
     }
 
     #[tauri::command(rename_all = "snake_case")]
@@ -125,4 +173,62 @@ pub fn run() {
             commands::buscar_notas,
         ])
         .run(tauri::generate_context!());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, VaultError, retry_reconciliation};
+
+    #[test]
+    fn retries_transient_io_and_stops_after_success() {
+        let mut attempts = 0;
+        let mut waits = Vec::new();
+        let result = retry_reconciliation(
+            || {
+                attempts += 1;
+                if attempts < 3 {
+                    return Err(VaultError::IoError("temporarily unreadable".into()));
+                }
+                Ok(true)
+            },
+            |delay| waits.push(delay),
+        );
+        assert_eq!(result, Ok(true));
+        assert_eq!(attempts, 3);
+        assert_eq!(waits, [Duration::from_millis(50), Duration::from_millis(150)]);
+    }
+
+    #[test]
+    fn stops_retrying_if_the_vault_session_changes() {
+        let mut attempts = 0;
+        let result = retry_reconciliation(
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    Err(VaultError::IoError("temporarily unreadable".into()))
+                } else {
+                    Ok(false)
+                }
+            },
+            |_| {},
+        );
+        assert_eq!(result, Ok(false));
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn bounds_retries_and_does_not_retry_other_errors() {
+        let mut waits = Vec::new();
+        let error = VaultError::IoError("unreadable".into());
+        let result = retry_reconciliation(|| Err(error.clone()), |delay| waits.push(delay));
+        assert_eq!(result, Err(error));
+        assert_eq!(waits.len(), 3);
+
+        let error = VaultError::PathTraversal("outside.md".into());
+        let result = retry_reconciliation(
+            || Err(error.clone()),
+            |_| panic!("non-transient error was retried"),
+        );
+        assert_eq!(result, Err(error));
+    }
 }

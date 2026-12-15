@@ -56,7 +56,7 @@ fn run(
         while start.elapsed() < MAX_WAIT && signals.recv_timeout(QUIET).is_ok() {}
         let events = {
             let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
-            let current = snapshot(root).unwrap_or_default();
+            let Ok(current) = snapshot(root) else { continue };
             let events = diff(&known, &current);
             *known = current;
             events

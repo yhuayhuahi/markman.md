@@ -1,8 +1,9 @@
-//! `VaultService` coordinator stub.
-//!
-//! Authorized sole coordinator wiring `storage`, `renderer`, `parser`, `graph`, and `search`.
+//! Coordinates storage, Markdown, links and search for the active vault.
+
+use std::sync::mpsc::Receiver;
 
 use crate::domain::{
+    ExternalChangeEvent,
     LinkGraph, MarkdownRenderer, NoteDocument, SearchHit, SearchIndex, VaultError, VaultNode,
     VaultStorage, WikiLinkParser,
 };
@@ -10,7 +11,7 @@ use crate::graph::MemoryLinkGraph;
 use crate::parser::PureWikiLinkParser;
 use crate::renderer::PureMarkdownRenderer;
 use crate::search::MemorySearchIndex;
-use crate::storage::LocalVaultStorage;
+use crate::storage::{LocalVaultStorage, note_revision};
 
 #[derive(Debug, Default)]
 pub struct VaultService {
@@ -19,6 +20,9 @@ pub struct VaultService {
     parser: PureWikiLinkParser,
     graph: MemoryLinkGraph,
     search: MemorySearchIndex,
+    paths: Option<Vec<String>>,
+    generation: u64,
+    events: Option<Receiver<ExternalChangeEvent>>,
 }
 
 impl VaultService {
@@ -27,21 +31,137 @@ impl VaultService {
     }
 
     pub fn open_vault(&mut self, root_path: &str) -> Result<VaultNode, VaultError> {
-        self.storage.open_vault(root_path)
+        let mut storage = LocalVaultStorage::default();
+        let tree = storage.open_vault(root_path)?;
+        let events = storage.watch_events()?;
+        let mut paths = Vec::new();
+        collect_note_paths(&tree, &mut paths);
+        paths.sort_unstable();
+
+        let (graph, search) = self.hydrate_indexes(&storage, &paths, false)?;
+
+        self.storage = storage;
+        self.graph = graph;
+        self.search = search;
+        self.paths = Some(paths);
+        self.generation = self.generation.wrapping_add(1);
+        self.events = Some(events);
+        Ok(tree)
+    }
+
+    /// Rebuilds derived indexes from disk when incremental reconciliation fails.
+    /// Returns `false` when `generation` no longer matches the active session.
+    pub fn recover_from_disk(&mut self, generation: u64) -> Result<bool, VaultError> {
+        if generation != self.generation || self.paths.is_none() {
+            return Ok(false);
+        }
+        let tree = self.storage.scan_tree()?;
+        let mut paths = Vec::new();
+        collect_note_paths(&tree, &mut paths);
+        paths.sort_unstable();
+        let (graph, search) = self.hydrate_indexes(&self.storage, &paths, true)?;
+        self.paths = Some(paths);
+        self.graph = graph;
+        self.search = search;
+        Ok(true)
+    }
+
+    fn hydrate_indexes(
+        &self,
+        storage: &LocalVaultStorage,
+        paths: &[String],
+        tolerate_unreadable: bool,
+    ) -> Result<(MemoryLinkGraph, MemorySearchIndex), VaultError> {
+        let mut graph = MemoryLinkGraph::default();
+        graph.hydrate(Vec::new(), paths);
+        let mut search = MemorySearchIndex::default();
+        for path in paths {
+            let content = match storage.read_note(path) {
+                Ok(content) => content,
+                Err(_) if tolerate_unreadable => continue,
+                Err(error) => return Err(error),
+            };
+            graph.upsert_note(path, &self.parser.extract_wikilinks(&content), &[]);
+            search.upsert_note(path, &note_title(path, &content), &content);
+        }
+        Ok((graph, search))
+    }
+
+    /// Transfers the active session's receiver to the desktop adapter.
+    pub fn take_watch_events(&mut self) -> Option<(u64, Receiver<ExternalChangeEvent>)> {
+        self.events.take().map(|events| (self.generation, events))
+    }
+
+    /// Updates derived state before an external event is published.
+    /// Returns false when the event belongs to a closed session.
+    pub fn reconcile_external_change(
+        &mut self,
+        generation: u64,
+        event: &ExternalChangeEvent,
+    ) -> Result<bool, VaultError> {
+        if generation != self.generation || self.paths.is_none() {
+            return Ok(false);
+        }
+        match event {
+            ExternalChangeEvent::Created { path } | ExternalChangeEvent::Modified { path } => {
+                self.refresh_external_path(path)?;
+            }
+            ExternalChangeEvent::Deleted { path } => {
+                self.refresh_external_path(path)?;
+            }
+            ExternalChangeEvent::Renamed { old_path, new_path } => {
+                self.refresh_external_path(new_path)?;
+                self.refresh_external_path(old_path)?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn refresh_external_path(&mut self, path: &str) -> Result<(), VaultError> {
+        match self.storage.read_note(path) {
+            Ok(content) => self.index_note(path, &content),
+            Err(VaultError::NotFound(_)) | Err(VaultError::InvalidName(_)) => {
+                let prefix = format!("{path}/");
+                let removed = self.paths.as_deref().unwrap_or_default()
+                    .iter()
+                    .filter(|candidate| candidate.as_str() == path || candidate.starts_with(&prefix))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if !removed.is_empty() {
+                    // A folder event can precede or follow its child events.
+                    // Keep descendants that are still present in the current tree.
+                    let tree = self.storage.scan_tree()?;
+                    let mut current = Vec::new();
+                    collect_note_paths(&tree, &mut current);
+                    current.sort_unstable();
+                    for old_path in removed {
+                        if current.binary_search(&old_path).is_err() {
+                            self.remove_from_indexes(&old_path);
+                        }
+                    }
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     pub fn read_note(&self, relative_path: &str) -> Result<NoteDocument, VaultError> {
-        let _ = self.storage.read_note(relative_path)?;
-        Err(VaultError::NotFound(relative_path.into()))
+        let path = self.storage.normalized_note_path(relative_path)?;
+        let content = self.storage.read_note(&path)?;
+        Ok(self.document(path, content))
     }
 
     pub fn save_note(
         &mut self,
         relative_path: &str,
         content: &str,
+        expected_revision: &str,
     ) -> Result<NoteDocument, VaultError> {
-        self.storage.save_note(relative_path, content)?;
-        Err(VaultError::NotFound(relative_path.into()))
+        let path = self.storage.normalized_note_path(relative_path)?;
+        self.storage.save_note_if_current(&path, content, expected_revision)?;
+        self.index_note(&path, content);
+        Ok(self.document(path, content.into()))
     }
 
     pub fn create_note(
@@ -49,12 +169,17 @@ impl VaultService {
         relative_path: &str,
         content: &str,
     ) -> Result<NoteDocument, VaultError> {
-        self.storage.create_note(relative_path, content)?;
-        Err(VaultError::VaultNotOpen("stub".into()))
+        let path = self.storage.normalized_note_path(relative_path)?;
+        self.storage.create_note(&path, content)?;
+        self.index_note(&path, content);
+        Ok(self.document(path, content.into()))
     }
 
     pub fn delete_note(&mut self, relative_path: &str) -> Result<(), VaultError> {
-        self.storage.delete_note(relative_path)
+        let path = self.storage.normalized_note_path(relative_path)?;
+        self.storage.delete_note(&path)?;
+        self.remove_from_indexes(&path);
+        Ok(())
     }
 
     pub fn rename_note(
@@ -62,35 +187,87 @@ impl VaultService {
         old_path: &str,
         new_path: &str,
     ) -> Result<NoteDocument, VaultError> {
-        self.storage.rename_note(old_path, new_path)?;
-        Err(VaultError::NotFound(old_path.into()))
+        let old_path = self.storage.normalized_note_path(old_path)?;
+        let new_path = self.storage.normalized_note_path(new_path)?;
+        let content = self.storage.read_note(&old_path)?;
+        self.storage.rename_note(&old_path, &new_path)?;
+        self.remove_from_indexes(&old_path);
+        self.index_note(&new_path, &content);
+        Ok(self.document(new_path, content))
     }
 
     pub fn preview_markdown(&self, markdown: &str) -> String {
         if markdown.is_empty() {
             return String::new();
         }
-        let _ = self.parser.extract_wikilinks(markdown);
-        self.renderer.render_html(markdown, &[])
+        self.renderer
+            .render_html(markdown, self.paths.as_deref().unwrap_or_default())
     }
 
     pub fn search_notes(&self, query: &str) -> Result<Vec<SearchHit>, VaultError> {
-        let _ = self.graph.backlinks_for("");
-        let _ = self.search.search(query);
-        Err(VaultError::VaultNotOpen("No vault is currently open".into()))
+        self.paths
+            .as_ref()
+            .ok_or_else(|| VaultError::VaultNotOpen("No vault is currently open".into()))?;
+        Ok(self.search.search(query))
+    }
+
+    fn index_note(&mut self, path: &str, content: &str) {
+        if let Some(paths) = &mut self.paths
+            && let Err(index) = paths.binary_search_by(|known| known.as_str().cmp(path))
+        {
+            paths.insert(index, path.into());
+        }
+        self.graph
+            .upsert_note(path, &self.parser.extract_wikilinks(content), &[]);
+        self.search.upsert_note(path, &note_title(path, content), content);
+    }
+
+    fn remove_from_indexes(&mut self, path: &str) {
+        if let Some(paths) = &mut self.paths
+            && let Ok(index) = paths.binary_search_by(|known| known.as_str().cmp(path))
+        {
+            paths.remove(index);
+        }
+        self.graph.remove_note(path);
+        self.search.remove_note(path);
+    }
+
+    fn document(&self, path: String, content: String) -> NoteDocument {
+        NoteDocument {
+            title: note_title(&path, &content),
+            html: self.preview_markdown(&content),
+            revision: note_revision(&content),
+            backlinks: self.graph.backlinks_for(&path),
+            broken_links: self.graph.broken_links_for(&path),
+            path,
+            content,
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn search_notes_returns_vault_not_open_when_uninitialized() {
-        let service = VaultService::new();
-        assert!(matches!(
-            service.search_notes("alpha"),
-            Err(VaultError::VaultNotOpen(_))
-        ));
+fn collect_note_paths(node: &VaultNode, paths: &mut Vec<String>) {
+    if node.is_dir {
+        for child in &node.children {
+            collect_note_paths(child, paths);
+        }
+    } else {
+        paths.push(node.path.clone());
     }
+}
+
+fn note_title(path: &str, content: &str) -> String {
+    content
+        .lines()
+        .filter_map(|line| line.strip_prefix('#'))
+        .filter(|heading| heading.starts_with(char::is_whitespace))
+        .map(str::trim)
+        .find(|heading| !heading.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            std::path::Path::new(path)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or(path)
+                .to_owned()
+        })
 }

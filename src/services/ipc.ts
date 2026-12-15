@@ -15,7 +15,7 @@ import type {
 export interface VaultIpcClient {
   abrir_boveda(root_path: string): Promise<VaultNode>;
   leer_nota(path: string): Promise<NoteDocument>;
-  guardar_nota(path: string, content: string): Promise<NoteDocument>;
+  guardar_nota(path: string, content: string, expected_revision: string): Promise<NoteDocument>;
   crear_nota(path: string, content: string): Promise<NoteDocument>;
   eliminar_nota(path: string): Promise<void>;
   renombrar_nota(old_path: string, new_path: string): Promise<NoteDocument>;
@@ -211,6 +211,7 @@ class MockVaultProvider implements VaultIpcClient {
       path: record.path,
       title: deriveTitle(record.path, record.content),
       content: record.content,
+      revision: record.content,
       html: renderSimpleHtml(record.content),
       backlinks: backlinks.sort(),
       broken_links,
@@ -239,12 +240,15 @@ class MockVaultProvider implements VaultIpcClient {
     return this.toDocument(note);
   }
 
-  async guardar_nota(path: string, content: string): Promise<NoteDocument> {
+  async guardar_nota(path: string, content: string, expected_revision: string): Promise<NoteDocument> {
     this.ensureOpen();
     const valid = validateVaultPath(path);
     const existing = this.notes.get(valid);
     if (!existing) {
       throw makeError("NotFound", `Cannot save missing note: ${valid}`);
+    }
+    if (existing.content !== expected_revision) {
+      throw makeError("Conflict", valid);
     }
     const updated: MockNoteRecord = { path: valid, content };
     this.notes.set(valid, updated);
@@ -330,35 +334,40 @@ class MockVaultProvider implements VaultIpcClient {
   }
 }
 
-/** Calls a Tauri command; every rejection is a `VaultError`. */
-async function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
-  try {
-    return await invoke<T>(command, args);
-  } catch (error) {
-    throw isVaultError(error) ? error : makeError("IoError", String(error));
+/** Creates a Tauri-backed `VaultIpcClient` with injectable transport primitives for tests. */
+export function createTauriIpcClient(transport: {
+  invoke: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
+  listen: <T>(event: string, handler: (event: { payload: T }) => void) => Promise<() => void>;
+}): VaultIpcClient {
+  async function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
+    try {
+      return await transport.invoke<T>(command, args);
+    } catch (error) {
+      throw isVaultError(error) ? error : makeError("IoError", String(error));
+    }
   }
+
+  return {
+    abrir_boveda: (root_path) => call("abrir_boveda", { root_path }),
+    leer_nota: (path) => call("leer_nota", { path }),
+    guardar_nota: (path, content, expected_revision) =>
+      call("guardar_nota", { path, content, expected_revision }),
+    crear_nota: (path, content) => call("crear_nota", { path, content }),
+    eliminar_nota: (path) => call("eliminar_nota", { path }),
+    renombrar_nota: (old_path, new_path) =>
+      call("renombrar_nota", { old_path, new_path }),
+    previsualizar_md: (content) => call("previsualizar_md", { content }),
+    buscar_notas: (query) => call("buscar_notas", { query }),
+    subscribeVaultChanged: (handler) =>
+      transport.listen<ExternalChangeEvent>("vault-changed", (event) => handler(event.payload)),
+  };
 }
 
-const tauriProvider: VaultIpcClient = {
-  abrir_boveda: (root_path) => call("abrir_boveda", { root_path }),
-  leer_nota: (path) => call("leer_nota", { path }),
-  guardar_nota: (path, content) => call("guardar_nota", { path, content }),
-  crear_nota: (path, content) => call("crear_nota", { path, content }),
-  eliminar_nota: (path) => call("eliminar_nota", { path }),
-  renombrar_nota: (old_path, new_path) =>
-    call("renombrar_nota", { old_path, new_path }),
-  previsualizar_md: (content) => call("previsualizar_md", { content }),
-  buscar_notas: (query) => call("buscar_notas", { query }),
-  subscribeVaultChanged: (handler) =>
-    listen<ExternalChangeEvent>("vault-changed", (event) => handler(event.payload)),
-};
+const tauriProvider: VaultIpcClient = createTauriIpcClient({ invoke, listen });
 
-/**
- * Transport switch: `VITE_IPC_MODE=tauri` talks to the native core, anything else
- * uses the mock. Stays on mock until `007` implements `VaultService`.
- */
+/** The Vite desktop build uses Tauri. Node tests and explicit mock builds use fixtures. */
 export const IPC_MODE: "tauri" | "mock" =
-  import.meta.env?.VITE_IPC_MODE === "tauri" ? "tauri" : "mock";
+  import.meta.env && import.meta.env.VITE_IPC_MODE !== "mock" ? "tauri" : "mock";
 
 const mockProvider = new MockVaultProvider();
 
@@ -374,8 +383,8 @@ export async function seleccionarCarpeta(): Promise<string | null> {
 export const abrir_boveda = (root_path: string) =>
   ipcClient.abrir_boveda(root_path);
 export const leer_nota = (path: string) => ipcClient.leer_nota(path);
-export const guardar_nota = (path: string, content: string) =>
-  ipcClient.guardar_nota(path, content);
+export const guardar_nota = (path: string, content: string, expected_revision: string) =>
+  ipcClient.guardar_nota(path, content, expected_revision);
 export const crear_nota = (path: string, content: string) =>
   ipcClient.crear_nota(path, content);
 export const eliminar_nota = (path: string) => ipcClient.eliminar_nota(path);
