@@ -1,0 +1,62 @@
+use std::fs;
+
+use tempfile::tempdir;
+use vault_core::domain::VaultError;
+use vault_core::service::VaultService;
+
+#[test]
+fn vault_lifecycle_updates_disk_and_indexes() {
+    let vault = tempdir().unwrap();
+    let root = vault.path();
+    fs::write(root.join("source.md"), "# Source\n\n[[target]]").unwrap();
+    let mut service = VaultService::new();
+
+    assert!(matches!(
+        service.search_notes("source"),
+        Err(VaultError::VaultNotOpen(_))
+    ));
+    let tree = service.open_vault(root.to_str().unwrap()).unwrap();
+    assert_eq!(tree.children[0].path, "source.md");
+    assert_eq!(
+        service.read_note("source.md").unwrap().broken_links,
+        ["target"]
+    );
+
+    let created = service.create_note("target.md", "# Target").unwrap();
+    assert_eq!(created.backlinks, ["source.md"]);
+    assert!(service.read_note("source.md").unwrap().broken_links.is_empty());
+    assert!(service.preview_markdown("[[target]]").contains("target.md"));
+    assert!(service.search_notes("temporaryword").unwrap().is_empty());
+    service.preview_markdown("temporaryword");
+    assert!(service.search_notes("temporaryword").unwrap().is_empty());
+
+    service.save_note("target.md", "# Target\n\nneedle").unwrap();
+    assert_eq!(fs::read_to_string(root.join("target.md")).unwrap(), "# Target\n\nneedle");
+    assert_eq!(service.search_notes("needle").unwrap()[0].path, "target.md");
+
+    let renamed = service.rename_note("target.md", "folder/renamed.md").unwrap();
+    assert_eq!(renamed.path, "folder/renamed.md");
+    assert!(!root.join("target.md").exists());
+    assert_eq!(service.search_notes("needle").unwrap()[0].path, renamed.path);
+
+    service.delete_note(&renamed.path).unwrap();
+    assert!(!root.join(&renamed.path).exists());
+    assert!(service.search_notes("needle").unwrap().is_empty());
+    assert_eq!(
+        service.read_note("source.md").unwrap().broken_links,
+        ["target"]
+    );
+}
+
+#[test]
+fn failed_open_keeps_previous_vault() {
+    let vault = tempdir().unwrap();
+    let mut service = VaultService::new();
+    service.open_vault(vault.path().to_str().unwrap()).unwrap();
+    service.create_note("kept.md", "retained").unwrap();
+
+    let missing = vault.path().join("missing");
+    assert!(service.open_vault(missing.to_str().unwrap()).is_err());
+    assert_eq!(service.read_note("kept.md").unwrap().content, "retained");
+    assert_eq!(service.search_notes("retained").unwrap()[0].path, "kept.md");
+}

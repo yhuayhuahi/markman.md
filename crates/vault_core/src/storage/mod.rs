@@ -67,6 +67,10 @@ pub struct LocalVaultStorage {
 }
 
 impl LocalVaultStorage {
+    pub(crate) fn normalized_note_path(&self, raw: &str) -> Result<String, VaultError> {
+        self.vault()?.resolve(raw).map(|(relative, _)| relative)
+    }
+
     fn vault(&self) -> Result<&Vault, VaultError> {
         self.vault
             .as_ref()
