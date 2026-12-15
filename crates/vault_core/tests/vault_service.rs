@@ -108,3 +108,58 @@ fn watcher_updates_search_and_rejects_an_event_from_a_previous_session() {
     service.open_vault(vault.path().to_str().unwrap()).unwrap();
     assert!(!service.reconcile_external_change(generation, &event).unwrap());
 }
+
+#[test]
+fn incremental_indexes_match_disk_rebuild_after_200_mixed_mutations() {
+    let vault = tempdir().unwrap();
+    let root = vault.path().to_str().unwrap();
+    fs::write(
+        vault.path().join("source.md"),
+        "# Source\n\n[[target]] [[moved]] [[missing]]\n\nfrase permanente",
+    )
+    .unwrap();
+    fs::write(vault.path().join("stable.md"), "# Stable\n\n[[source]]").unwrap();
+
+    let mut live = VaultService::new();
+    live.open_vault(root).unwrap();
+    for round in 0..50 {
+        for step in 0..4 {
+            match step {
+                0 => {
+                    let created = live.create_note("target.md", "# Target\n\ntexto inicial").unwrap();
+                    assert_eq!(created.backlinks, ["source.md"]);
+                }
+                1 => {
+                    let current = live.read_note("target.md").unwrap();
+                    live.save_note(
+                        "target.md",
+                        &format!("# Revisado {round}\n\nCafé distintivo [[stable]]"),
+                        &current.revision,
+                    )
+                    .unwrap();
+                }
+                2 => {
+                    live.rename_note("target.md", "moved.md").unwrap();
+                }
+                3 => {
+                    live.delete_note("moved.md").unwrap();
+                }
+                _ => unreachable!(),
+            }
+
+            let mut rebuilt = VaultService::new();
+            rebuilt.open_vault(root).unwrap();
+            let mutation = round * 4 + step + 1;
+            for path in ["source.md", "stable.md", "target.md", "moved.md"] {
+                assert_eq!(live.read_note(path), rebuilt.read_note(path), "mutation {mutation}: {path}");
+            }
+            for query in ["SOURCE", "frase permanente", "texto inicial", "cafe distintivo", "revisado", "missing"] {
+                assert_eq!(
+                    live.search_notes(query).unwrap(),
+                    rebuilt.search_notes(query).unwrap(),
+                    "mutation {mutation}: {query}",
+                );
+            }
+        }
+    }
+}

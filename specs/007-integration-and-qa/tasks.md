@@ -37,13 +37,13 @@ Por rol, la distribución es **16** para integración del núcleo, **8** para fr
 - [x] T009 [US3] Conectar el receptor del servicio al retransmisor Tauri y verificar su ciclo de vida por bóveda. [FR-003, FR-005]
 - [ ] T010 [US3] Seleccionar el transporte nativo por defecto y configurar el mock explícito en pruebas. Verificar DTO, errores y eventos en ambos transportes. [FR-005]
 - [x] T011 [US3] Montar explorador, editor y backlinks desde `App.tsx`. Conectar selección, búsqueda y navegación; coordinar borrador, renombrado, borrado y conflicto externo. [FR-004, FR-005]
-- [ ] T012 [US3] Validar la apertura nativa, los tres modos, el autosave, los wikilinks, los backlinks y la búsqueda en el binario de escritorio. [SC-003]
+- [x] T012 [US3] Validar la apertura nativa, los tres modos, el autosave, los wikilinks, los backlinks y la búsqueda en el binario de escritorio. [SC-003]
 
 ## Fase 5 · Aceptación y métricas
 
-- [ ] T013 [US4] Automatizar la comparación de ambos índices con una reconstrucción tras 200 mutaciones mixtas y sumar las suites de componentes al comando de pruebas frontend. [SC-001, FR-006]
+- [x] T013 [US4] Automatizar la comparación de ambos índices con una reconstrucción tras 200 mutaciones mixtas y sumar las suites de componentes al comando de pruebas frontend. [SC-001, FR-006]
 - [ ] T014 [US4] Ejecutar las suites y el recorrido de escritorio en Windows y Linux. Registrar comandos, plataformas, resultados y cualquier paso pendiente. [SC-002, SC-003]
-- [ ] T015 [P] [US5] Preparar el fixture determinista y el protocolo de medición. Registrar comparador, versión, configuración y cómo se miden arranque y memoria. Puede empezar tras T001. [FR-007]
+- [x] T015 [P] [US5] Preparar el fixture determinista y el protocolo de medición. Registrar comparador, versión, configuración y cómo se miden arranque y memoria. Puede empezar tras T001. [FR-007]
 - [ ] T016 [US5] Medir el núcleo y los builds de distribución, comparar contra los objetivos de 004 y publicar el comparativo de escritorio junto con los datos y pasos de reproducción. Depende de T014 y T015. [SC-004]
 
 ## Dependencias
@@ -55,4 +55,4 @@ T003–T005 establecen el servicio base. T006–T008 requieren ese servicio y T0
 - Rust 1.100.1 · `cargo test -p vault_core --locked` pasó con 49 pruebas y 2 pruebas de rendimiento omitidas en modo debug. Las cuatro pruebas de servicio usan bóvedas temporales en disco.
 - Rust 1.100.1 · `cargo check --workspace --locked` pasó, incluido el adaptador Tauri.
 - Node 26.2.0 · `npm run typecheck`, `npm test` (36 pruebas) y `npm run build` pasaron.
-- Quedan pendientes el recorrido interactivo en Windows y Linux, la comparación del servicio con la reconstrucción tras 200 mutaciones mixtas y los benchmarks de distribución.
+- El recorrido de escritorio en Windows y la comparación tras 200 mutaciones pasaron. El informe incluye las mediciones de núcleo y escritorio y los límites del protocolo. Quedan pendientes Linux, las acciones de gestión desde la UI y las series de escritorio hasta la primera interacción efectiva. [QA de Windows](./qa-windows.md)
