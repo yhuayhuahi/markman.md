@@ -190,3 +190,87 @@ fn a_failed_reconciliation_can_recover_the_same_event() {
     assert_eq!(service.read_note("target.md").unwrap().backlinks, ["source.md"]);
     assert!(service.read_note("source.md").unwrap().broken_links.is_empty());
 }
+
+#[test]
+fn recover_from_disk_rebuilds_indexes_and_ignores_stale_sessions() {
+    let vault_a = tempdir().unwrap();
+    let vault_b = tempdir().unwrap();
+    let mut service = VaultService::new();
+    service.open_vault(vault_a.path().to_str().unwrap()).unwrap();
+    let (gen_a, _) = service.take_watch_events().unwrap();
+    service.create_note("alpha.md", "# Alpha\n\n[[beta]]").unwrap();
+
+    fs::write(vault_a.path().join("beta.md"), "# Beta\n\ndiskrecovered").unwrap();
+    assert!(service.recover_from_disk(gen_a).unwrap());
+    assert_eq!(service.search_notes("diskrecovered").unwrap()[0].path, "beta.md");
+    assert_eq!(service.read_note("beta.md").unwrap().backlinks, ["alpha.md"]);
+    assert!(service.read_note("alpha.md").unwrap().broken_links.is_empty());
+
+    service.open_vault(vault_b.path().to_str().unwrap()).unwrap();
+    assert!(!service.recover_from_disk(gen_a).unwrap());
+}
+
+#[test]
+fn barrier_coordinated_rapid_saves_and_vault_switch_isolate_sessions() {
+    use std::sync::{Arc, Barrier, Mutex};
+    use std::thread;
+
+    let vault_a = tempdir().unwrap();
+    let vault_b = tempdir().unwrap();
+    let mut service = VaultService::new();
+    service.open_vault(vault_a.path().to_str().unwrap()).unwrap();
+    let (gen_a, _) = service.take_watch_events().unwrap();
+    let initial = service.create_note("note.md", "v0").unwrap();
+    service.create_note("other.md", "vault-a-only").unwrap();
+
+    let shared = Arc::new(Mutex::new(service));
+    let barrier = Arc::new(Barrier::new(3));
+
+    let s1 = Arc::clone(&shared);
+    let b1 = Arc::clone(&barrier);
+    let rev1 = initial.revision.clone();
+    let t1 = thread::spawn(move || {
+        b1.wait();
+        s1.lock().unwrap().save_note("note.md", "v1-from-t1", &rev1)
+    });
+
+    let s2 = Arc::clone(&shared);
+    let b2 = Arc::clone(&barrier);
+    let rev2 = initial.revision;
+    let t2 = thread::spawn(move || {
+        b2.wait();
+        s2.lock().unwrap().save_note("note.md", "v1-from-t2", &rev2)
+    });
+
+    barrier.wait();
+    let r1 = t1.join().unwrap();
+    let r2 = t2.join().unwrap();
+    assert_eq!(
+        [r1.is_ok(), r2.is_ok()].into_iter().filter(|ok| *ok).count(),
+        1,
+        "exactly one concurrent save with the same base revision must win"
+    );
+    assert!(matches!(
+        if r1.is_err() { r1 } else { r2 },
+        Err(VaultError::Conflict(_))
+    ));
+
+    // Barrier-coordinated vault switch while an older session tries to reconcile.
+    let switch_barrier = Arc::new(Barrier::new(2));
+    let s3 = Arc::clone(&shared);
+    let sb = Arc::clone(&switch_barrier);
+    let path_b = vault_b.path().to_str().unwrap().to_owned();
+    let switcher = thread::spawn(move || {
+        sb.wait();
+        s3.lock().unwrap().open_vault(&path_b)
+    });
+
+    switch_barrier.wait();
+    let _ = switcher.join().unwrap().unwrap();
+    let stale_event = vault_core::domain::ExternalChangeEvent::Created {
+        path: "stale.md".into(),
+    };
+    let mut guard = shared.lock().unwrap();
+    assert!(!guard.reconcile_external_change(gen_a, &stale_event).unwrap());
+    assert!(guard.search_notes("vault-a-only").unwrap().is_empty());
+}

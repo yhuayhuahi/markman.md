@@ -40,7 +40,13 @@ fn forward_vault_events<R: Runtime>(
             match result {
                 Ok(true) => {}
                 Ok(false) => return,
-                Err(error) => eprintln!("Could not reconcile vault change {event:?}: {error}"),
+                Err(error) => {
+                    eprintln!("Could not reconcile vault change {event:?}: {error}");
+                    let state = app.state::<AppState>();
+                    if let Ok(mut service) = state.0.lock() {
+                        let _ = service.recover_from_disk(generation);
+                    }
+                }
             }
         }
     });

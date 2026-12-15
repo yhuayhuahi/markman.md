@@ -38,14 +38,7 @@ impl VaultService {
         collect_note_paths(&tree, &mut paths);
         paths.sort_unstable();
 
-        let mut graph = MemoryLinkGraph::default();
-        graph.hydrate(Vec::new(), &paths);
-        let mut search = MemorySearchIndex::default();
-        for path in &paths {
-            let content = storage.read_note(path)?;
-            graph.upsert_note(path, &self.parser.extract_wikilinks(&content), &[]);
-            search.upsert_note(path, &note_title(path, &content), &content);
-        }
+        let (graph, search) = self.hydrate_indexes(&storage, &paths, false)?;
 
         self.storage = storage;
         self.graph = graph;
@@ -54,6 +47,44 @@ impl VaultService {
         self.generation = self.generation.wrapping_add(1);
         self.events = Some(events);
         Ok(tree)
+    }
+
+    /// Rebuilds derived indexes from disk when incremental reconciliation fails.
+    /// Returns `false` when `generation` no longer matches the active session.
+    pub fn recover_from_disk(&mut self, generation: u64) -> Result<bool, VaultError> {
+        if generation != self.generation || self.paths.is_none() {
+            return Ok(false);
+        }
+        let tree = self.storage.scan_tree()?;
+        let mut paths = Vec::new();
+        collect_note_paths(&tree, &mut paths);
+        paths.sort_unstable();
+        let (graph, search) = self.hydrate_indexes(&self.storage, &paths, true)?;
+        self.paths = Some(paths);
+        self.graph = graph;
+        self.search = search;
+        Ok(true)
+    }
+
+    fn hydrate_indexes(
+        &self,
+        storage: &LocalVaultStorage,
+        paths: &[String],
+        tolerate_unreadable: bool,
+    ) -> Result<(MemoryLinkGraph, MemorySearchIndex), VaultError> {
+        let mut graph = MemoryLinkGraph::default();
+        graph.hydrate(Vec::new(), paths);
+        let mut search = MemorySearchIndex::default();
+        for path in paths {
+            let content = match storage.read_note(path) {
+                Ok(content) => content,
+                Err(_) if tolerate_unreadable => continue,
+                Err(error) => return Err(error),
+            };
+            graph.upsert_note(path, &self.parser.extract_wikilinks(&content), &[]);
+            search.upsert_note(path, &note_title(path, &content), &content);
+        }
+        Ok((graph, search))
     }
 
     /// Transfers the active session's receiver to the desktop adapter.
@@ -181,10 +212,10 @@ impl VaultService {
     }
 
     fn index_note(&mut self, path: &str, content: &str) {
-        if let Some(paths) = &mut self.paths {
-            if let Err(index) = paths.binary_search_by(|known| known.as_str().cmp(path)) {
-                paths.insert(index, path.into());
-            }
+        if let Some(paths) = &mut self.paths
+            && let Err(index) = paths.binary_search_by(|known| known.as_str().cmp(path))
+        {
+            paths.insert(index, path.into());
         }
         self.graph
             .upsert_note(path, &self.parser.extract_wikilinks(content), &[]);
@@ -192,10 +223,10 @@ impl VaultService {
     }
 
     fn remove_from_indexes(&mut self, path: &str) {
-        if let Some(paths) = &mut self.paths {
-            if let Ok(index) = paths.binary_search_by(|known| known.as_str().cmp(path)) {
-                paths.remove(index);
-            }
+        if let Some(paths) = &mut self.paths
+            && let Ok(index) = paths.binary_search_by(|known| known.as_str().cmp(path))
+        {
+            paths.remove(index);
         }
         self.graph.remove_note(path);
         self.search.remove_note(path);
