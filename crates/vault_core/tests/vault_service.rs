@@ -30,7 +30,7 @@ fn vault_lifecycle_updates_disk_and_indexes() {
     service.preview_markdown("temporaryword");
     assert!(service.search_notes("temporaryword").unwrap().is_empty());
 
-    service.save_note("target.md", "# Target\n\nneedle").unwrap();
+    service.save_note("target.md", "# Target\n\nneedle", &created.revision).unwrap();
     assert_eq!(fs::read_to_string(root.join("target.md")).unwrap(), "# Target\n\nneedle");
     assert_eq!(service.search_notes("needle").unwrap()[0].path, "target.md");
 
@@ -59,4 +59,24 @@ fn failed_open_keeps_previous_vault() {
     assert!(service.open_vault(missing.to_str().unwrap()).is_err());
     assert_eq!(service.read_note("kept.md").unwrap().content, "retained");
     assert_eq!(service.search_notes("retained").unwrap()[0].path, "kept.md");
+}
+
+#[test]
+fn save_rejects_a_stale_revision_before_watcher_delivery() {
+    let vault = tempdir().unwrap();
+    let mut service = VaultService::new();
+    service.open_vault(vault.path().to_str().unwrap()).unwrap();
+    let original = service.create_note("note.md", "original").unwrap();
+    let path = vault.path().join("note.md");
+    fs::write(&path, "external").unwrap();
+
+    assert!(matches!(
+        service.save_note("note.md", "draft", &original.revision),
+        Err(VaultError::Conflict(_))
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+    let current = service.read_note("note.md").unwrap();
+    let saved = service.save_note("note.md", "draft", &current.revision).unwrap();
+    assert_ne!(saved.revision, current.revision);
+    assert_eq!(fs::read_to_string(path).unwrap(), "draft");
 }

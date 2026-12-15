@@ -6,6 +6,7 @@ export interface NoteDocument {
   path: string;
   title: string;
   content: string;
+  revision: string;
   html: string;
   backlinks: string[];
   broken_links: string[];
@@ -37,7 +38,8 @@ export type VaultErrorCode =
   | "PathTraversal"
   | "InvalidName"
   | "VaultNotOpen"
-  | "IoError";
+  | "IoError"
+  | "Conflict";
 
 export interface VaultError {
   code: VaultErrorCode;

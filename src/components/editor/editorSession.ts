@@ -108,6 +108,7 @@ export class EditorSessionController {
   private previewTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  private pendingSave: Promise<boolean> | null = null;
 
   constructor(options: EditorSessionOptions) {
     this.ipc = options.ipc;
@@ -363,6 +364,22 @@ export class EditorSessionController {
 
   async flushSave(): Promise<boolean> {
     this.clearSaveTimer();
+    const epoch = this.state.sessionEpoch;
+    while (this.pendingSave !== null) {
+      if (!(await this.pendingSave) || this.state.sessionEpoch !== epoch) return false;
+    }
+    if (this.state.conflict) return false;
+    if (!this.isDirty()) return true;
+    const save = this.persistDraft();
+    this.pendingSave = save;
+    try {
+      return await save;
+    } finally {
+      this.pendingSave = null;
+    }
+  }
+
+  private async persistDraft(): Promise<boolean> {
     if (this.disposed || this.state.activePath === null) return false;
 
     const targetPath = this.state.activePath;
@@ -373,7 +390,9 @@ export class EditorSessionController {
     this.setState({ saveStatus: { kind: "saving" } });
 
     try {
-      const doc = await this.ipc.guardar_nota(targetPath, reqContent);
+      const revision = this.state.note?.revision;
+      if (revision === undefined) return false;
+      const doc = await this.ipc.guardar_nota(targetPath, reqContent, revision);
       if (this.disposed || this.state.sessionEpoch !== reqEpoch) {
         return false;
       }
@@ -399,10 +418,15 @@ export class EditorSessionController {
       if (this.disposed || this.state.sessionEpoch !== reqEpoch) {
         return false;
       }
+      const error = toVaultError(err);
+      if (error.code === "Conflict") {
+        this.clearSaveTimer();
+        this.setState({ conflict: { kind: "modified", path: targetPath } });
+      }
       this.setState({
         saveStatus: {
           kind: "error",
-          error: toVaultError(err),
+          error,
           failedAction: "save",
         },
       });
@@ -615,8 +639,21 @@ export class EditorSessionController {
       await this.recreateDeletedNote();
       return;
     }
-    this.setState({ conflict: null });
-    await this.flushSave();
+    const conflict = this.state.conflict;
+    const path = conflict.kind === "renamed" ? conflict.newPath : conflict.path;
+    try {
+      const latest = await this.ipc.leer_nota(path);
+      if (this.state.conflict !== conflict || this.state.activePath !== path) return;
+      this.setState({ conflict: null, note: latest, lastSavedContent: latest.content });
+      if (this.isDirty()) {
+        await this.flushSave();
+      } else {
+        await this.reloadCurrentNote(path);
+      }
+    } catch (error) {
+      if (this.state.conflict !== conflict) return;
+      this.setState({ saveStatus: { kind: "error", error: toVaultError(error), failedAction: "save" } });
+    }
   }
 
   async recreateDeletedNote(): Promise<void> {

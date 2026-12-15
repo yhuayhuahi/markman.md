@@ -50,7 +50,7 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
 
     // guardar_nota ALWAYS returns NotFound when target note does not exist
     await assert.rejects(
-      () => guardar_nota("no-existe.md", "# Nuevo"),
+      () => guardar_nota("no-existe.md", "# Nuevo", ""),
       (err: unknown) => isVaultError(err) && err.code === "NotFound",
     );
 
@@ -60,6 +60,7 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
     const saved = await guardar_nota(
       "notes/nueva.md",
       "# Nueva Editada\nTexto clave",
+      created.revision,
     );
     assert.equal(saved.title, "Nueva Editada");
 
@@ -126,7 +127,7 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
 
   it("matches Rust domain.rs golden JSON wire shapes 1:1", () => {
     const note: NoteDocument = JSON.parse(
-      `{"path":"projects/alpha.md","title":"Alpha","content":"# Alpha","html":"<h1>Alpha</h1>","backlinks":["index.md"],"broken_links":["missing"]}`,
+      `{"path":"projects/alpha.md","title":"Alpha","content":"# Alpha","revision":"test-revision","html":"<h1>Alpha</h1>","backlinks":["index.md"],"broken_links":["missing"]}`,
     );
     assert.equal(note.path, "projects/alpha.md");
 
@@ -163,6 +164,7 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
       JSON.parse(`{"code":"InvalidName","message":"bad?.md"}`),
       JSON.parse(`{"code":"VaultNotOpen","message":"No vault is currently open"}`),
       JSON.parse(`{"code":"IoError","message":"disk full"}`),
+      JSON.parse(`{"code":"Conflict","message":"alpha.md"}`),
     ];
     assert.deepEqual(
       errors.map((err) => err.code),
@@ -173,6 +175,7 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
         "InvalidName",
         "VaultNotOpen",
         "IoError",
+        "Conflict",
       ],
     );
     for (const err of errors) {

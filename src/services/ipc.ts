@@ -15,7 +15,7 @@ import type {
 export interface VaultIpcClient {
   abrir_boveda(root_path: string): Promise<VaultNode>;
   leer_nota(path: string): Promise<NoteDocument>;
-  guardar_nota(path: string, content: string): Promise<NoteDocument>;
+  guardar_nota(path: string, content: string, expected_revision: string): Promise<NoteDocument>;
   crear_nota(path: string, content: string): Promise<NoteDocument>;
   eliminar_nota(path: string): Promise<void>;
   renombrar_nota(old_path: string, new_path: string): Promise<NoteDocument>;
@@ -211,6 +211,7 @@ class MockVaultProvider implements VaultIpcClient {
       path: record.path,
       title: deriveTitle(record.path, record.content),
       content: record.content,
+      revision: record.content,
       html: renderSimpleHtml(record.content),
       backlinks: backlinks.sort(),
       broken_links,
@@ -239,12 +240,15 @@ class MockVaultProvider implements VaultIpcClient {
     return this.toDocument(note);
   }
 
-  async guardar_nota(path: string, content: string): Promise<NoteDocument> {
+  async guardar_nota(path: string, content: string, expected_revision: string): Promise<NoteDocument> {
     this.ensureOpen();
     const valid = validateVaultPath(path);
     const existing = this.notes.get(valid);
     if (!existing) {
       throw makeError("NotFound", `Cannot save missing note: ${valid}`);
+    }
+    if (existing.content !== expected_revision) {
+      throw makeError("Conflict", valid);
     }
     const updated: MockNoteRecord = { path: valid, content };
     this.notes.set(valid, updated);
@@ -342,7 +346,8 @@ async function call<T>(command: string, args: Record<string, unknown>): Promise<
 const tauriProvider: VaultIpcClient = {
   abrir_boveda: (root_path) => call("abrir_boveda", { root_path }),
   leer_nota: (path) => call("leer_nota", { path }),
-  guardar_nota: (path, content) => call("guardar_nota", { path, content }),
+  guardar_nota: (path, content, expected_revision) =>
+    call("guardar_nota", { path, content, expected_revision }),
   crear_nota: (path, content) => call("crear_nota", { path, content }),
   eliminar_nota: (path) => call("eliminar_nota", { path }),
   renombrar_nota: (old_path, new_path) =>
@@ -374,8 +379,8 @@ export async function seleccionarCarpeta(): Promise<string | null> {
 export const abrir_boveda = (root_path: string) =>
   ipcClient.abrir_boveda(root_path);
 export const leer_nota = (path: string) => ipcClient.leer_nota(path);
-export const guardar_nota = (path: string, content: string) =>
-  ipcClient.guardar_nota(path, content);
+export const guardar_nota = (path: string, content: string, expected_revision: string) =>
+  ipcClient.guardar_nota(path, content, expected_revision);
 export const crear_nota = (path: string, content: string) =>
   ipcClient.crear_nota(path, content);
 export const eliminar_nota = (path: string) => ipcClient.eliminar_nota(path);

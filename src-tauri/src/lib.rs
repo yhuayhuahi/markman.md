@@ -54,9 +54,10 @@ mod commands {
         state: State<'_, AppState>,
         path: String,
         content: String,
+        expected_revision: String,
     ) -> Result<NoteDocument, VaultError> {
         let mut svc = state.0.lock().map_err(|_| lock_error())?;
-        svc.save_note(&path, &content)
+        svc.save_note(&path, &content, &expected_revision)
     }
 
     #[tauri::command(rename_all = "snake_case")]

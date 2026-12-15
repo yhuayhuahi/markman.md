@@ -8,7 +8,7 @@ use crate::graph::MemoryLinkGraph;
 use crate::parser::PureWikiLinkParser;
 use crate::renderer::PureMarkdownRenderer;
 use crate::search::MemorySearchIndex;
-use crate::storage::LocalVaultStorage;
+use crate::storage::{LocalVaultStorage, note_revision};
 
 #[derive(Debug, Default)]
 pub struct VaultService {
@@ -58,9 +58,10 @@ impl VaultService {
         &mut self,
         relative_path: &str,
         content: &str,
+        expected_revision: &str,
     ) -> Result<NoteDocument, VaultError> {
         let path = self.storage.normalized_note_path(relative_path)?;
-        self.storage.save_note(&path, content)?;
+        self.storage.save_note_if_current(&path, content, expected_revision)?;
         self.index_note(&path, content);
         Ok(self.document(path, content.into()))
     }
@@ -137,6 +138,7 @@ impl VaultService {
         NoteDocument {
             title: note_title(&path, &content),
             html: self.preview_markdown(&content),
+            revision: note_revision(&content),
             backlinks: self.graph.backlinks_for(&path),
             broken_links: self.graph.broken_links_for(&path),
             path,

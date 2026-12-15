@@ -9,6 +9,7 @@ mod tests;
 mod watcher;
 
 use std::fs::{self, File, OpenOptions};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -71,11 +72,43 @@ impl LocalVaultStorage {
         self.vault()?.resolve(raw).map(|(relative, _)| relative)
     }
 
+    pub(crate) fn save_note_if_current(
+        &self,
+        relative_path: &str,
+        content: &str,
+        expected_revision: &str,
+    ) -> Result<(), VaultError> {
+        let vault = self.vault()?;
+        let (relative, full) = vault.existing(relative_path)?;
+        let mut known = vault.lock();
+        let mut conflict = false;
+        let result = write_atomically(&full, content, |from, to| {
+            // Check after staging the write, immediately before the atomic rename.
+            if note_revision(&fs::read_to_string(to)?) != expected_revision {
+                conflict = true;
+                return Err(io::Error::other("note revision changed"));
+            }
+            fs::rename(from, to)
+        });
+        if conflict {
+            return Err(VaultError::Conflict(relative));
+        }
+        result.map_err(|error| io_error(&relative, &error))?;
+        vault.remember(&mut known, &relative, &full);
+        Ok(())
+    }
+
     fn vault(&self) -> Result<&Vault, VaultError> {
         self.vault
             .as_ref()
             .ok_or_else(|| VaultError::VaultNotOpen("No vault is currently open".into()))
     }
+}
+
+pub(crate) fn note_revision(content: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 /// Writes and syncs a hidden sibling of `target`, then lets `publish` move it.
