@@ -9,6 +9,23 @@ export function toNotePath(folder: string, input: string): string {
   return folder ? `${folder}/${withExtension}` : withExtension;
 }
 
+/** Folder path from what the user typed: no surrounding slashes, `/` separators. */
+export function toFolderPath(parent: string, input: string): string {
+  const name = input.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+  if (name.length === 0) return "";
+  return parent ? `${parent}/${name}` : name;
+}
+
+/** True when `path` is `folder` itself or lives anywhere under it. */
+export function isInsideFolder(path: string, folder: string): boolean {
+  return folder !== "" && (path === folder || path.startsWith(`${folder}/`));
+}
+
+/** Where `path` ends up after folder `oldFolder` is renamed to `newFolder`. */
+export function remapFolderPath(path: string, oldFolder: string, newFolder: string): string {
+  return isInsideFolder(path, oldFolder) ? `${newFolder}${path.slice(oldFolder.length)}` : path;
+}
+
 export function parentFolder(path: string): string {
   return path.slice(0, Math.max(0, path.lastIndexOf("/")));
 }

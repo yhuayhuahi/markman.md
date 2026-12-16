@@ -7,6 +7,9 @@ export interface FolderTreeProps {
   expandedFolders: ReadonlySet<string>;
   onSelectFolder: (path: string) => void;
   onToggleFolder: (path: string) => void;
+  busy?: boolean;
+  onRenameFolder?: (node: VaultNode) => void;
+  onDeleteFolder?: (node: VaultNode) => void;
 }
 
 interface FolderBranchProps {
@@ -16,6 +19,9 @@ interface FolderBranchProps {
   expandedFolders: ReadonlySet<string>;
   onSelectFolder: (path: string) => void;
   onToggleFolder: (path: string) => void;
+  busy: boolean;
+  onRenameFolder?: (node: VaultNode) => void;
+  onDeleteFolder?: (node: VaultNode) => void;
 }
 
 function FolderBranch({
@@ -25,6 +31,9 @@ function FolderBranch({
   expandedFolders,
   onSelectFolder,
   onToggleFolder,
+  busy,
+  onRenameFolder,
+  onDeleteFolder,
 }: FolderBranchProps) {
   const childFolders = node.children.filter((c) => c.is_dir);
   const isRoot = node.path === "";
@@ -67,6 +76,32 @@ function FolderBranch({
           <UiIcon name={isExpanded ? "folder-open" : "folder"} size={14} className="mm-tree-icon" />
           <span>{isRoot ? `${node.name} (raíz)` : node.name}</span>
         </button>
+        {!isRoot && (onRenameFolder || onDeleteFolder) && (
+          <span className="mm-tree-actions">
+            {onRenameFolder && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onRenameFolder(node)}
+                title={`Renombrar carpeta ${node.name}`}
+                aria-label={`Renombrar carpeta ${node.name}`}
+              >
+                <UiIcon name="rename" size={13} />
+              </button>
+            )}
+            {onDeleteFolder && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onDeleteFolder(node)}
+                title={`Eliminar carpeta ${node.name}`}
+                aria-label={`Eliminar carpeta ${node.name}`}
+              >
+                <UiIcon name="trash" size={13} />
+              </button>
+            )}
+          </span>
+        )}
       </div>
       {isExpanded && childFolders.length > 0 && (
         <ul className="mm-tree-list" role="group">
@@ -79,6 +114,9 @@ function FolderBranch({
               expandedFolders={expandedFolders}
               onSelectFolder={onSelectFolder}
               onToggleFolder={onToggleFolder}
+              busy={busy}
+              onRenameFolder={onRenameFolder}
+              onDeleteFolder={onDeleteFolder}
             />
           ))}
         </ul>
@@ -94,6 +132,9 @@ export function FolderTree({
   expandedFolders,
   onSelectFolder,
   onToggleFolder,
+  busy = false,
+  onRenameFolder,
+  onDeleteFolder,
 }: FolderTreeProps) {
   return (
     <div className="mm-split-folders">
@@ -106,6 +147,9 @@ export function FolderTree({
           expandedFolders={expandedFolders}
           onSelectFolder={onSelectFolder}
           onToggleFolder={onToggleFolder}
+          busy={busy}
+          onRenameFolder={onRenameFolder}
+          onDeleteFolder={onDeleteFolder}
         />
       </ul>
     </div>

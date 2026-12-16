@@ -8,6 +8,7 @@ export type UiIconName =
   | "rename"
   | "trash"
   | "folder"
+  | "folder-plus"
   | "folder-open"
   | "file"
   | "vault"
@@ -29,6 +30,7 @@ const NERD_GLYPHS: Record<UiIconName, string> = {
   rename: "\udb80\udfeb",          // 󰏫 nf-md-pencil
   trash: "\udb80\uddb4",           // 󰆴 nf-md-delete_outline
   folder: "\udb80\ude4b",          // 󰉋 nf-md-folder
+  "folder-plus": "\udb81\ude57",   // 󰉗 nf-md-folder_plus
   "folder-open": "\udb81\udf70",   // 󰝰 nf-md-folder_open
   file: "\udb80\ude19",            // 󰈙 nf-md-file_document_outline
   vault: "\udb80\ude56",           // 󰉖 nf-md-folder_home
@@ -183,6 +185,14 @@ function SvgFallback({ name, size }: { name: UiIconName; size: number }) {
       return (
         <svg {...common}>
           <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+        </svg>
+      );
+    case "folder-plus":
+      return (
+        <svg {...common}>
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+          <line x1="12" y1="10.5" x2="12" y2="16.5" />
+          <line x1="9" y1="13.5" x2="15" y2="13.5" />
         </svg>
       );
     case "file":

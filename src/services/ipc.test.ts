@@ -5,8 +5,10 @@ import {
   IPC_MODE,
   abrir_boveda,
   buscar_notas,
+  crear_carpeta,
   crear_nota,
   createTauriIpcClient,
+  eliminar_carpeta,
   eliminar_nota,
   emitMockVaultChange,
   guardar_config,
@@ -16,6 +18,7 @@ import {
   listar_temas,
   obtener_grafo,
   previsualizar_md,
+  renombrar_carpeta,
   renombrar_nota,
   resetMockSession,
   subscribeVaultChanged,
@@ -81,6 +84,45 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
     await eliminar_nota("notes/movida.md");
     await assert.rejects(
       () => leer_nota("notes/movida.md"),
+      (err: unknown) => isVaultError(err) && err.code === "NotFound",
+    );
+  });
+
+  it("manages folders in the mock vault, including empty ones", async () => {
+    await abrir_boveda("/tmp/demo-vault");
+    const find = (node: VaultNode, path: string): VaultNode | undefined =>
+      node.path === path ? node : node.children.map((c) => find(c, path)).find(Boolean);
+
+    const created = await crear_carpeta("proyectos/2026");
+    assert.equal(find(created, "proyectos")?.is_dir, true);
+    assert.equal(find(created, "proyectos/2026")?.children.length, 0);
+    await assert.rejects(
+      () => crear_carpeta("proyectos/2026"),
+      (err: unknown) => isVaultError(err) && err.code === "AlreadyExists",
+    );
+    for (const bad of ["", "../x", "nota.md", "a/b.md"]) {
+      await assert.rejects(() => crear_carpeta(bad), (err: unknown) => isVaultError(err));
+    }
+
+    await crear_nota("proyectos/2026/idea.md", "# Idea\n\nclave-unica");
+    const renamed = await renombrar_carpeta("proyectos", "archivo/viejo");
+    assert.equal(find(renamed, "proyectos"), undefined);
+    assert.ok(find(renamed, "archivo/viejo/2026/idea.md"));
+    assert.equal((await buscar_notas("clave-unica"))[0].path, "archivo/viejo/2026/idea.md");
+    await assert.rejects(
+      () => renombrar_carpeta("archivo", "archivo/dentro"),
+      (err: unknown) => isVaultError(err) && err.code === "InvalidName",
+    );
+    await assert.rejects(
+      () => renombrar_carpeta("nada", "otra"),
+      (err: unknown) => isVaultError(err) && err.code === "NotFound",
+    );
+
+    const deleted = await eliminar_carpeta("archivo");
+    assert.equal(find(deleted, "archivo"), undefined);
+    assert.deepEqual(await buscar_notas("clave-unica"), []);
+    await assert.rejects(
+      () => eliminar_carpeta("archivo"),
       (err: unknown) => isVaultError(err) && err.code === "NotFound",
     );
   });
@@ -233,6 +275,9 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
     await client.previsualizar_md("# H1");
     await client.buscar_notas("H1");
     await client.eliminar_nota("c.md");
+    await client.crear_carpeta("docs");
+    await client.renombrar_carpeta("docs", "guias");
+    await client.eliminar_carpeta("guias");
     await client.leer_config();
     await client.guardar_config({
       font_family: "Inter",
@@ -255,6 +300,9 @@ describe("IPC Mock Contract & Golden JSON Parity (001-core-foundation)", () => {
       { command: "previsualizar_md", args: { content: "# H1" } },
       { command: "buscar_notas", args: { query: "H1" } },
       { command: "eliminar_nota", args: { path: "c.md" } },
+      { command: "crear_carpeta", args: { path: "docs" } },
+      { command: "renombrar_carpeta", args: { old_path: "docs", new_path: "guias" } },
+      { command: "eliminar_carpeta", args: { path: "guias" } },
       { command: "leer_config", args: {} },
       {
         command: "guardar_config",

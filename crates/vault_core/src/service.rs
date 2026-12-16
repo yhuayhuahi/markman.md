@@ -128,9 +128,14 @@ impl VaultService {
             Ok(content) => self.index_note(path, &content),
             Err(VaultError::NotFound(_)) | Err(VaultError::InvalidName(_)) => {
                 let prefix = format!("{path}/");
-                let removed = self.paths.as_deref().unwrap_or_default()
+                let removed = self
+                    .paths
+                    .as_deref()
+                    .unwrap_or_default()
                     .iter()
-                    .filter(|candidate| candidate.as_str() == path || candidate.starts_with(&prefix))
+                    .filter(|candidate| {
+                        candidate.as_str() == path || candidate.starts_with(&prefix)
+                    })
                     .cloned()
                     .collect::<Vec<_>>();
                 if !removed.is_empty() {
@@ -165,7 +170,8 @@ impl VaultService {
         expected_revision: &str,
     ) -> Result<NoteDocument, VaultError> {
         let path = self.storage.normalized_note_path(relative_path)?;
-        self.storage.save_note_if_current(&path, content, expected_revision)?;
+        self.storage
+            .save_note_if_current(&path, content, expected_revision)?;
         self.index_note(&path, content);
         Ok(self.document(path, content.into()))
     }
@@ -200,6 +206,52 @@ impl VaultService {
         self.remove_from_indexes(&old_path);
         self.index_note(&new_path, &content);
         Ok(self.document(new_path, content))
+    }
+
+    pub fn create_folder(&mut self, relative_path: &str) -> Result<VaultNode, VaultError> {
+        let path = self.storage.normalized_folder_path(relative_path)?;
+        self.storage.create_folder(&path)?;
+        self.storage.scan_tree()
+    }
+
+    /// Moves a folder and re-indexes every note inside it under its new path.
+    pub fn rename_folder(
+        &mut self,
+        old_path: &str,
+        new_path: &str,
+    ) -> Result<VaultNode, VaultError> {
+        let old = self.storage.normalized_folder_path(old_path)?;
+        let new = self.storage.normalized_folder_path(new_path)?;
+        let moved = self.notes_under(&old);
+        self.storage.rename_folder(&old, &new)?;
+        for old_note in moved {
+            let new_note = format!("{new}{}", &old_note[old.len()..]);
+            self.remove_from_indexes(&old_note);
+            if let Ok(content) = self.storage.read_note(&new_note) {
+                self.index_note(&new_note, &content);
+            }
+        }
+        self.storage.scan_tree()
+    }
+
+    pub fn delete_folder(&mut self, relative_path: &str) -> Result<VaultNode, VaultError> {
+        let path = self.storage.normalized_folder_path(relative_path)?;
+        let removed = self.notes_under(&path);
+        self.storage.delete_folder(&path)?;
+        for note in removed {
+            self.remove_from_indexes(&note);
+        }
+        self.storage.scan_tree()
+    }
+
+    fn notes_under(&self, folder: &str) -> Vec<String> {
+        let prefix = format!("{folder}/");
+        let known = self.paths.as_deref().unwrap_or_default();
+        known
+            .iter()
+            .filter(|path| path.starts_with(&prefix))
+            .cloned()
+            .collect()
     }
 
     pub fn preview_markdown(&self, markdown: &str) -> String {

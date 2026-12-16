@@ -8,11 +8,14 @@ import {
   createLatest,
   errorMessage,
   extractDailyNoteDates,
+  isInsideFolder,
   listDirectFiles,
   listTemplates,
   pruneExpandedFolders,
+  remapFolderPath,
   renderTemplateContent,
   toDailyNotePath,
+  toFolderPath,
   toNotePath,
 } from "./sidebarModel.ts";
 
@@ -127,5 +130,23 @@ describe("sidebar model", () => {
     assert.equal(allPaths.length, 1000);
     assert.equal(direct.length, 50);
     assert.ok(elapsedMs < 1000, `Expected < 1000ms, got ${elapsedMs}ms`);
+  });
+});
+
+describe("folder helpers", () => {
+  it("builds folder paths from user input", () => {
+    assert.equal(toFolderPath("", " proyectos "), "proyectos");
+    assert.equal(toFolderPath("a", "/b/c/"), "a/b/c");
+    assert.equal(toFolderPath("a", "x\\y"), "a/x/y");
+    assert.equal(toFolderPath("a", "   "), "");
+  });
+
+  it("detects and remaps paths inside a folder", () => {
+    assert.equal(isInsideFolder("a/b.md", "a"), true);
+    assert.equal(isInsideFolder("a", "a"), true);
+    assert.equal(isInsideFolder("ab/c.md", "a"), false);
+    assert.equal(isInsideFolder("a.md", ""), false);
+    assert.equal(remapFolderPath("a/b/c.md", "a", "z/a2"), "z/a2/b/c.md");
+    assert.equal(remapFolderPath("ab/c.md", "a", "z"), "ab/c.md");
   });
 });

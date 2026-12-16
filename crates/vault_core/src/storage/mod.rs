@@ -22,7 +22,7 @@ use notify::RecommendedWatcher;
 use crate::domain::{
     ExternalChangeEvent, ThemeDefinition, VaultConfig, VaultError, VaultNode, VaultStorage,
 };
-use paths::{io_error, normalize, resolve};
+use paths::{io_error, is_note_name, normalize, normalize_vault_folder, resolve};
 use scan::{Snapshot, Stamp};
 
 #[derive(Debug)]
@@ -53,6 +53,16 @@ impl Vault {
         Ok((relative, full))
     }
 
+    /// Like `resolve`, for a folder that must already exist (symlinks do not count).
+    fn existing_folder(&self, raw: &str) -> Result<(String, PathBuf), VaultError> {
+        let relative = normalize_vault_folder(raw)?;
+        let full = resolve(&self.root, &relative)?;
+        match fs::symlink_metadata(&full) {
+            Ok(metadata) if metadata.is_dir() => Ok((relative, full)),
+            _ => Err(VaultError::NotFound(relative)),
+        }
+    }
+
     /// Records a note the app just wrote, including any folders created for it.
     fn remember(&self, known: &mut Snapshot, relative: &str, full: &Path) {
         for (end, _) in relative.match_indices('/') {
@@ -73,6 +83,13 @@ pub struct LocalVaultStorage {
 impl LocalVaultStorage {
     pub(crate) fn normalized_note_path(&self, raw: &str) -> Result<String, VaultError> {
         self.vault()?.resolve(raw).map(|(relative, _)| relative)
+    }
+
+    pub(crate) fn normalized_folder_path(&self, raw: &str) -> Result<String, VaultError> {
+        let vault = self.vault()?;
+        let relative = normalize_vault_folder(raw)?;
+        resolve(&vault.root, &relative)?;
+        Ok(relative)
     }
 
     pub(crate) fn save_note_if_current(
@@ -146,6 +163,37 @@ fn write_atomically(
         let _ = directory.sync_all();
     }
     result
+}
+
+/// Fails unless `folder` holds only visible notes and folders, so that deleting it
+/// can never destroy images, attachments, hidden files or symlinks.
+fn ensure_only_notes(folder: &Path, relative: &str) -> Result<(), VaultError> {
+    let refuse = |entry: &str| {
+        VaultError::IoError(format!(
+            "{relative}: folder contains something that is not a note: {entry}"
+        ))
+    };
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).map_err(|e| io_error(relative, &e))? {
+            let entry = entry.map_err(|e| io_error(relative, &e))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let kind = entry.file_type().map_err(|e| io_error(relative, &e))?;
+            let visible = !name.starts_with('.') && !kind.is_symlink();
+            if visible && kind.is_dir() {
+                pending.push(entry.path());
+            } else if !(visible && kind.is_file() && is_note_name(&name)) {
+                return Err(refuse(&name));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Forgets `folder` and everything under it.
+fn forget_folder(known: &mut Snapshot, folder: &str) {
+    let inside = format!("{folder}/");
+    known.retain(|path, _| path != folder && !path.starts_with(&inside));
 }
 
 /// Returns `true` when `from` and `to` resolve to the same physical file on disk.
@@ -272,6 +320,65 @@ impl VaultStorage for LocalVaultStorage {
         let (watcher, receiver) = watcher::start(vault.root.clone(), Arc::clone(&vault.known))?;
         self.watcher = Some(watcher);
         Ok(receiver)
+    }
+
+    fn create_folder(&self, relative_path: &str) -> Result<(), VaultError> {
+        let vault = self.vault()?;
+        let relative = normalize_vault_folder(relative_path)?;
+        let full = resolve(&vault.root, &relative)?;
+        let mut known = vault.lock();
+        if fs::symlink_metadata(&full).is_ok() {
+            return Err(VaultError::AlreadyExists(relative));
+        }
+        fs::create_dir_all(&full).map_err(|e| io_error(&relative, &e))?;
+        for (end, _) in relative.match_indices('/') {
+            known.insert(relative[..end].to_string(), None);
+        }
+        known.insert(relative, None);
+        Ok(())
+    }
+
+    fn rename_folder(&self, old_path: &str, new_path: &str) -> Result<(), VaultError> {
+        let vault = self.vault()?;
+        let (old, from) = vault.existing_folder(old_path)?;
+        let new = normalize_vault_folder(new_path)?;
+        let to = resolve(&vault.root, &new)?;
+        if new == old {
+            return Err(VaultError::AlreadyExists(new));
+        }
+        if new.starts_with(&format!("{old}/")) {
+            return Err(VaultError::InvalidName(format!(
+                "{new}: a folder cannot be moved into itself"
+            )));
+        }
+        let mut known = vault.lock();
+        // On case-insensitive filesystems a case-only rename targets the same folder.
+        let case_only = old.to_lowercase() == new.to_lowercase();
+        if fs::symlink_metadata(&to).is_ok() && !(case_only && is_same_file(&from, &to)) {
+            return Err(VaultError::AlreadyExists(new));
+        }
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_error(&new, &e))?;
+        }
+        fs::rename(&from, &to).map_err(|e| io_error(&old, &e))?;
+        // Only this subtree changes; the rest of the baseline keeps its pending diffs.
+        forget_folder(&mut known, &old);
+        for (end, _) in new.match_indices('/') {
+            known.insert(new[..end].to_string(), None);
+        }
+        known.insert(new.clone(), None);
+        known.extend(scan::snapshot_dir(&to, &new).unwrap_or_default());
+        Ok(())
+    }
+
+    fn delete_folder(&self, relative_path: &str) -> Result<(), VaultError> {
+        let vault = self.vault()?;
+        let (relative, full) = vault.existing_folder(relative_path)?;
+        let mut known = vault.lock();
+        ensure_only_notes(&full, &relative)?;
+        fs::remove_dir_all(&full).map_err(|e| io_error(&relative, &e))?;
+        forget_folder(&mut known, &relative);
+        Ok(())
     }
 
     fn read_config(&self) -> Result<VaultConfig, VaultError> {
