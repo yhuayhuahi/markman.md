@@ -253,6 +253,21 @@ pub trait VaultStorage {
     fn delete_note(&self, relative_path: &str) -> Result<(), VaultError>;
     fn watch_events(&mut self) -> Result<Receiver<ExternalChangeEvent>, VaultError>;
 
+    /// Creates a folder (and any missing parents); `AlreadyExists` if it is there.
+    fn create_folder(&self, _relative_path: &str) -> Result<(), VaultError> {
+        Err(VaultError::IoError("folder operations are not supported".into()))
+    }
+
+    /// Renames or moves a folder with everything in it.
+    fn rename_folder(&self, _old_path: &str, _new_path: &str) -> Result<(), VaultError> {
+        Err(VaultError::IoError("folder operations are not supported".into()))
+    }
+
+    /// Deletes a folder holding only notes and folders; anything else is refused.
+    fn delete_folder(&self, _relative_path: &str) -> Result<(), VaultError> {
+        Err(VaultError::IoError("folder operations are not supported".into()))
+    }
+
     /// Reads `.markman/config.json`, falling back to defaults if missing or corrupt.
     fn read_config(&self) -> Result<VaultConfig, VaultError> {
         Ok(VaultConfig::default())
