@@ -1,3 +1,4 @@
+import type { VaultNode } from "../../types/contracts.ts";
 import { useMemo, useState } from "react";
 import { ipcClient, type VaultIpcClient } from "../../services/ipc.ts";
 import { UiIcon } from "../icons/UiIcon.tsx";
@@ -32,6 +33,7 @@ export interface BacklinksPanelProps {
   ipc?: VaultIpcClient;
   /** Clave de bóveda para reiniciar búsqueda al cambiar de bóveda. */
   vaultKey?: string | number | null;
+  vaultTree?: VaultNode | null;
 }
 
 export function BacklinksPanel({
@@ -46,6 +48,7 @@ export function BacklinksPanel({
   defaultTab = "backlinks",
   ipc = ipcClient,
   vaultKey,
+  vaultTree,
 }: BacklinksPanelProps) {
   const [activeTab, setActiveTab] = useState<RightPanelTab>(defaultTab);
   const incomingItems = activePath !== null ? mapBacklinksToDisplay(backlinks) : [];
@@ -121,7 +124,7 @@ export function BacklinksPanel({
 
       {activeTab === "search" ? (
         <div className="mm-search-tab-body" data-testid="right-search-panel">
-          <SearchPanel ipc={ipc} vaultKey={vaultKey} onSelectNote={onSelectNote} />
+          <SearchPanel ipc={ipc} vaultKey={vaultKey} tree={vaultTree} onSelectNote={onSelectNote} />
         </div>
       ) : activePath === null ? (
         <div className="mm-backlinks-empty-global" data-testid="backlinks-empty-global">

@@ -175,3 +175,8 @@ Task: "T016 [P] [US4] Puertas de Constitución v2.0.0 en crates/vault_core/tests
 - [X] T024 Actualizar `scripts/bench-desktop.sh` para calcular y reportar mediana y rango de `startup_interactive_ms`, `idle_ram_no_vault_mb` y `loaded_ram_1000_notes_mb` en ≥ 5 ejecuciones, reemplazar el cálculo fijo basado en `sleep 3` por sondeo de ventana/disponibilidad con respaldo explícito y documentar/ajustar la apertura del fixture en `markman.md` frente al comparador Electron per FR-007, SC-004 (partial)
 - [X] T025 Sincronizar la tabla de suites automatizadas y el paso 7 en `specs/007-integration-and-qa/qa-linux.md` con los resultados reales v2 (`cargo test --workspace`, `constitution_gates`, `markman_app`, `vault_service`, `npm test` 62/62) eliminando los conteos obsoletos de v1 per FR-006, US4/AC2 (partial)
 - [X] T026 Ampliar `gate_zero_collision_between_subsystems` en `crates/vault_core/tests/constitution_gates.rs` para verificar también que ninguno de los cinco submódulos importa `crate::service` y que `crates/vault_core/src/domain.rs` no importa `crate::service` ni ningún submódulo interno per FR-002, Constitution II (partial)
+
+## Aceptación complementaria
+
+- Linux pasó el recorrido completo de escritorio en Ubuntu WSL2 con Xvfb y el binario WebKitGTK. Windows pasó el renombrado de la nota activa y las dos opciones de resolución de conflictos.
+- El usuario confirmó el borrado en Windows de `borrar-qa.md` y se comprobó en disco. [Informe de aceptación](./qa-acceptance.md)

@@ -566,6 +566,7 @@ export function App() {
               brokenLinks={activeDocument?.broken_links ?? []}
               markdownContent={activePaneState.draft || activeDocument?.content || ""}
               vaultKey={vaultKey}
+              vaultTree={vaultTree}
               onSelectNote={(path) => openNoteInActivePane(path)}
               onSelectHeading={(headingText, line) => {
                 const targetRef =

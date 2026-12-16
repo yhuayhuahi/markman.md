@@ -463,8 +463,10 @@ fn us2_optimistic_concurrency_suppresses_self_echo_and_detects_second_external_c
     ));
     assert_eq!(fs::read_to_string(&disk_path).unwrap(), "external-2");
 
-    // Drain external events before confirming save with latest revision.
-    while events.recv_timeout(Duration::from_millis(80)).is_ok() {}
+    // Start from a fresh watcher snapshot. The previous receiver can still contain
+    // a debounced external edit and must not be used to detect a save echo.
+    service.open_vault(vault.path().to_str().unwrap()).unwrap();
+    let (_gen, events) = service.take_watch_events().unwrap();
     let rev2 = service.read_note("shared.md").unwrap().revision;
     let saved = service.save_note("shared.md", "user-final", &rev2).unwrap();
     assert_eq!(saved.content, "user-final");
