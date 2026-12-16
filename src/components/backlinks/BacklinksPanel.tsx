@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
-import type { VaultIpcClient } from "../../services/ipc.ts";
+import { ipcClient, type VaultIpcClient } from "../../services/ipc.ts";
+import { UiIcon } from "../icons/UiIcon.tsx";
+import { SearchPanel } from "../sidebar/SearchPanel.tsx";
 import { mapBacklinksToDisplay } from "./backlinksModel.ts";
 import { GraphView } from "./GraphView.tsx";
 import { extractOutlineHeadings } from "./outlineModel.ts";
 import "./backlinks.css";
 
-export type RightPanelTab = "backlinks" | "outline" | "graph";
+export type RightPanelTab = "backlinks" | "outline" | "graph" | "search";
 
 export interface BacklinksPanelProps {
   /** Ruta relativa de la nota activa, o null si no hay nota seleccionada. */
@@ -26,8 +28,10 @@ export interface BacklinksPanelProps {
   onCollapse?: () => void;
   /** Pestaña inicial del panel derecho (default: "backlinks"). */
   defaultTab?: RightPanelTab;
-  /** Cliente IPC opcional para GraphView local. */
+  /** Cliente IPC opcional para GraphView local y búsqueda. */
   ipc?: VaultIpcClient;
+  /** Clave de bóveda para reiniciar búsqueda al cambiar de bóveda. */
+  vaultKey?: string | number | null;
 }
 
 export function BacklinksPanel({
@@ -40,7 +44,8 @@ export function BacklinksPanel({
   onBrokenLinkClick,
   onCollapse,
   defaultTab = "backlinks",
-  ipc,
+  ipc = ipcClient,
+  vaultKey,
 }: BacklinksPanelProps) {
   const [activeTab, setActiveTab] = useState<RightPanelTab>(defaultTab);
   const incomingItems = activePath !== null ? mapBacklinksToDisplay(backlinks) : [];
@@ -61,10 +66,7 @@ export function BacklinksPanel({
               aria-label="Ocultar panel de relaciones"
               onClick={onCollapse}
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" />
-                <line x1="15" y1="3" x2="15" y2="21" />
-              </svg>
+              <UiIcon name="panel-right-close" size={15} />
             </button>
           ) : null}
 
@@ -73,34 +75,55 @@ export function BacklinksPanel({
               type="button"
               role="tab"
               aria-selected={activeTab === "backlinks"}
+              title="Backlinks y enlaces rotos"
+              aria-label="Backlinks"
               className={`mm-right-tab-btn${activeTab === "backlinks" ? " mm-right-tab-btn--active" : ""}`}
               onClick={() => setActiveTab("backlinks")}
             >
-              Backlinks
+              <UiIcon name="backlinks" size={14} />
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "outline"}
+              title="Outline (encabezados)"
+              aria-label="Outline"
               className={`mm-right-tab-btn${activeTab === "outline" ? " mm-right-tab-btn--active" : ""}`}
               onClick={() => setActiveTab("outline")}
             >
-              Outline
+              <UiIcon name="outline" size={14} />
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "graph"}
+              title="Grafo local"
+              aria-label="Grafo"
               className={`mm-right-tab-btn${activeTab === "graph" ? " mm-right-tab-btn--active" : ""}`}
               onClick={() => setActiveTab("graph")}
             >
-              Grafo
+              <UiIcon name="graph" size={14} />
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "search"}
+              title="Buscar en la bóveda"
+              aria-label="Buscar"
+              className={`mm-right-tab-btn${activeTab === "search" ? " mm-right-tab-btn--active" : ""}`}
+              onClick={() => setActiveTab("search")}
+            >
+              <UiIcon name="search" size={14} />
             </button>
           </div>
         </div>
       </header>
 
-      {activePath === null ? (
+      {activeTab === "search" ? (
+        <div className="mm-search-tab-body" data-testid="right-search-panel">
+          <SearchPanel ipc={ipc} vaultKey={vaultKey} onSelectNote={onSelectNote} />
+        </div>
+      ) : activePath === null ? (
         <div className="mm-backlinks-empty-global" data-testid="backlinks-empty-global">
           <p>Selecciona una nota para explorar sus backlinks, esquema y grafo local.</p>
         </div>

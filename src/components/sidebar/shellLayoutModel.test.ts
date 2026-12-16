@@ -20,11 +20,22 @@ describe("shellLayoutModel", () => {
       center: 70,
       right: 15,
     });
-    assert.deepEqual(clampLayoutWidths({ left: 40, center: 20, right: 40 }), {
-      left: 37.5,
+    const clamped = clampLayoutWidths({ left: 40, center: 20, right: 40 });
+    assert.deepEqual(clamped, {
+      left: 38,
       center: 25,
-      right: 37.5,
+      right: 37,
     });
+    assert.equal(clamped.left + clamped.center + clamped.right, 100);
+    assert.equal(Number.isInteger(clamped.left), true);
+    assert.equal(Number.isInteger(clamped.center), true);
+    assert.equal(Number.isInteger(clamped.right), true);
+
+    const fractional = resizeLeftDivider({ left: 25, center: 50, right: 25 }, 55.5);
+    assert.equal(Number.isInteger(fractional.left), true);
+    assert.equal(Number.isInteger(fractional.center), true);
+    assert.equal(Number.isInteger(fractional.right), true);
+    assert.equal(fractional.left + fractional.center + fractional.right, 100);
     assert.deepEqual(resizeLeftDivider({ left: 25, center: 50, right: 35 }, 45), {
       left: 40,
       center: 25,

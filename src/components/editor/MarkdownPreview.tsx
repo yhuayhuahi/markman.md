@@ -94,6 +94,17 @@ function enhanceCodeBlocks(container: HTMLElement): void {
   }
 }
 
+function enhanceTables(container: HTMLElement): void {
+  const tables = container.querySelectorAll("table");
+  for (const table of tables) {
+    if (table.closest(".mm-table-scroll")) continue;
+    const scrollBox = document.createElement("div");
+    scrollBox.className = "mm-table-scroll";
+    table.parentNode?.insertBefore(scrollBox, table);
+    scrollBox.appendChild(table);
+  }
+}
+
 export interface MathNodeLike {
   getAttribute: (name: string) => string | null;
   textContent: string | null;
@@ -186,6 +197,7 @@ export function MarkdownPreview({
 
     let cancelled = false;
     enhanceCodeBlocks(container);
+    enhanceTables(container);
     void enhanceMermaidAndKatex(container, () => cancelled);
 
     scrollToPendingSection(

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ipcClient, seleccionarCarpeta, type VaultIpcClient } from "../../services/ipc.ts";
 import type { VaultNode } from "../../types/contracts.ts";
+import { UiIcon } from "../icons/UiIcon.tsx";
 import { FileList } from "./FileList.tsx";
 import { FolderTree } from "./FolderTree.tsx";
-import { SearchPanel } from "./SearchPanel.tsx";
 import {
   applyChange,
   errorMessage,
@@ -64,7 +64,6 @@ export function Sidebar({
   const isControlled = vaultTree !== undefined;
   const tree = isControlled ? vaultTree : internalTree;
 
-  const [vaultKey, setVaultKey] = useState(0);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [folder, setFolder] = useState("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -171,7 +170,6 @@ export function Sidebar({
       await prepareMutation(null);
       const opened = await ipc.abrir_boveda(root);
       setInternalTree(opened);
-      setVaultKey((key) => key + 1);
       setExpanded(new Set());
       setFolder("");
       onVaultOpened?.(opened);
@@ -229,11 +227,24 @@ export function Sidebar({
     setError(null);
   }
 
+  useEffect(() => {
+    if (!dialog) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDialog();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dialog]);
+
   return (
     <aside className="mm-sidebar" inert={busy}>
       <header className="mm-sidebar-header">
         <button type="button" className="mm-vault-btn" onClick={openVault} title="Abrir o cambiar bóveda">
-          {tree ? tree.name : "Abrir bóveda"}
+          <UiIcon name="vault" size={14} />
+          <span>{tree ? tree.name : "Abrir bóveda"}</span>
         </button>
         <div className="mm-sidebar-header-actions">
           {tree && (
@@ -241,18 +252,19 @@ export function Sidebar({
               type="button"
               onClick={() => setDialog({ kind: "create", folder, value: "", templatePath: "" })}
               title="Nueva nota"
+              aria-label="Nueva nota"
             >
-              + Nota
+              <UiIcon name="plus" size={15} />
             </button>
           )}
           {onOpenGraph && (
             <button type="button" onClick={onOpenGraph} title="Abrir grafo" aria-label="Abrir grafo">
-              ◎
+              <UiIcon name="graph" size={15} />
             </button>
           )}
           {onOpenSettings && (
             <button type="button" onClick={onOpenSettings} title="Ajustes" aria-label="Abrir ajustes">
-              ⚙
+              <UiIcon name="settings" size={15} />
             </button>
           )}
           {onCollapse && (
@@ -262,16 +274,22 @@ export function Sidebar({
               title="Contraer barra lateral"
               aria-label="Contraer barra lateral"
             >
-              «
+              <UiIcon name="panel-left-close" size={15} />
             </button>
           )}
         </div>
       </header>
 
-      {tree && <SearchPanel key={vaultKey} ipc={ipc} onSelectNote={onSelectNote} />}
-
       {dialog && (
-        <form className="mm-sidebar-dialog" onSubmit={submit}>
+        <div
+          className="mm-modal-backdrop mm-modal-backdrop--center"
+          role="dialog"
+          aria-modal="true"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeDialog();
+          }}
+        >
+          <form className="mm-sidebar-dialog" onSubmit={submit}>
           {dialog.kind === "delete" ? (
             <p>¿Eliminar «{dialog.path}»? No se puede deshacer.</p>
           ) : (
@@ -314,6 +332,7 @@ export function Sidebar({
             </button>
           </div>
         </form>
+        </div>
       )}
 
       {error && (

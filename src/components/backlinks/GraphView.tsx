@@ -22,6 +22,22 @@ export interface GraphViewProps {
   ipc?: VaultIpcClient;
 }
 
+export function computeVisualNodeRadius(baseRadius: number, zoom: number): number {
+  if (!Number.isFinite(zoom) || zoom <= 1) {
+    return baseRadius;
+  }
+  const minSvgRadius = 2.2 / zoom;
+  return Math.max(minSvgRadius, Math.round((baseRadius / Math.pow(zoom, 1.45)) * 100) / 100);
+}
+
+export function computeVisualEdgeWidth(baseWidth: number, zoom: number): number {
+  if (!Number.isFinite(zoom) || zoom <= 1) {
+    return baseWidth;
+  }
+  const minSvgWidth = 0.45 / zoom;
+  return Math.max(minSvgWidth, Math.round((baseWidth / Math.pow(zoom, 1.45)) * 100) / 100);
+}
+
 export function GraphView({
   mode,
   centerPath = null,
@@ -31,6 +47,7 @@ export function GraphView({
 }: GraphViewProps) {
   const [snapshot, setSnapshot] = useState<VaultGraphSnapshot>({ nodes: [], edges: [] });
   const [loading, setLoading] = useState(true);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [interaction, setInteraction] = useState<GraphInteractionState>({
     includeTags: true,
     highlightedTagId: null,
@@ -84,6 +101,14 @@ export function GraphView({
     [snapshot.edges],
   );
 
+  const topLabelIds = useMemo(() => {
+    if (mode !== "global" || layout.nodes.length <= 18) return null;
+    const sortedByDegree = [...layout.nodes].sort(
+      (a, b) => b.degree - a.degree || a.id.localeCompare(b.id),
+    );
+    return new Set(sortedByDegree.slice(0, 12).map((n) => n.id));
+  }, [mode, layout.nodes]);
+
   const highlightedNeighbors = interaction.highlightedTagId
     ? adjacency.get(interaction.highlightedTagId) ?? new Set<string>()
     : null;
@@ -93,7 +118,7 @@ export function GraphView({
     const delta = event.deltaY < 0 ? 1.12 : 0.89;
     setInteraction((prev) => ({
       ...prev,
-      zoom: Math.max(0.4, Math.min(3, Math.round(prev.zoom * delta * 100) / 100)),
+      zoom: Math.max(0.4, Math.min(6, Math.round(prev.zoom * delta * 100) / 100)),
     }));
   };
 
@@ -147,7 +172,7 @@ export function GraphView({
             onClick={() =>
               setInteraction((prev) => ({
                 ...prev,
-                zoom: Math.min(3, Math.round(prev.zoom * 1.2 * 100) / 100),
+                zoom: Math.min(6, Math.round(prev.zoom * 1.2 * 100) / 100),
               }))
             }
           >
@@ -205,7 +230,7 @@ export function GraphView({
           onPointerUp={handlePointerUp}
         >
           <g
-            transform={`translate(${interaction.panX}, ${interaction.panY}) scale(${interaction.zoom})`}
+            transform={`translate(${layout.width / 2 + interaction.panX}, ${layout.height / 2 + interaction.panY}) scale(${interaction.zoom}) translate(${-layout.width / 2}, ${-layout.height / 2})`}
           >
             {snapshot.edges.map((edge, idx) => {
               const source = layout.nodeById.get(edge.source);
@@ -223,6 +248,10 @@ export function GraphView({
                   y1={source.y}
                   x2={target.x}
                   y2={target.y}
+                  strokeWidth={computeVisualEdgeWidth(
+                    isHighlighted ? 2 : 1.2,
+                    interaction.zoom,
+                  )}
                   className={`mm-graph-edge${isHighlighted ? " mm-graph-edge--highlighted" : ""}`}
                 />
               );
@@ -235,13 +264,34 @@ export function GraphView({
                 node.id === interaction.highlightedTagId ||
                 highlightedNeighbors?.has(node.id);
               const isCenter = centerPath === node.id;
+              const showLabel =
+                mode === "local" ||
+                layout.nodes.length <= 18 ||
+                interaction.zoom >= 1.15 ||
+                node.id === hoveredNodeId ||
+                node.id === interaction.highlightedTagId ||
+                highlightedNeighbors?.has(node.id) ||
+                Boolean(topLabelIds?.has(node.id));
+
+              const visualRadius = computeVisualNodeRadius(node.radius, interaction.zoom);
 
               return (
-                <g key={node.id}>
+                <g
+                  key={node.id}
+                  onMouseEnter={() => setHoveredNodeId(node.id)}
+                  onMouseLeave={() =>
+                    setHoveredNodeId((prev) => (prev === node.id ? null : prev))
+                  }
+                >
                   <circle
                     cx={node.x}
                     cy={node.y}
-                    r={node.radius}
+                    r={visualRadius}
+                    strokeWidth={
+                      isCenter || interaction.highlightedTagId === node.id
+                        ? computeVisualEdgeWidth(2, interaction.zoom)
+                        : undefined
+                    }
                     data-node-id={node.id}
                     data-node-kind={node.kind}
                     className={`${isTag ? "mm-graph-node-tag" : "mm-graph-node-note"}${
@@ -259,14 +309,16 @@ export function GraphView({
                       }
                     }}
                   />
-                  <text
-                    x={node.x}
-                    y={node.y + node.radius + 11}
-                    textAnchor="middle"
-                    className="mm-graph-label"
-                  >
-                    {node.label}
-                  </text>
+                  {showLabel ? (
+                    <text
+                      x={node.x}
+                      y={node.y + visualRadius + 10}
+                      textAnchor="middle"
+                      className="mm-graph-label"
+                    >
+                      {node.label}
+                    </text>
+                  ) : null}
                 </g>
               );
             })}

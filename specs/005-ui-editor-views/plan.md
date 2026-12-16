@@ -99,12 +99,14 @@ src/
         ├── outlineModel.ts             # Extracción pura de encabezados H1–H6 desde Markdown (ignorando bloques cercados/frontmatter)
         ├── graphLayout.ts              # Simulación determinista ligera de posiciones (nodos note/tag, aristas, resaltado vecino)
         ├── GraphView.tsx               # Grafo interactivo SVG reutilizable (modo local en panel derecho y modo global en __graph__)
-        ├── BacklinksPanel.tsx          # Panel derecho multipestaña (38px header): Backlinks/Rotos, Outline H1–H6 y Grafo local
+        ├── BacklinksPanel.tsx          # Panel derecho multipestaña (38px header): Backlinks/Rotos, Outline H1–H6, Grafo local y Búsqueda
         ├── backlinks.css               # Estilos panel derecho multipestaña, Outline y Grafo con tokens --mm-*
         └── backlinks.test.ts           # Pruebas unitarias de backlinksModel, outlineModel, graphLayout y render JSX
+    └── icons/
+        └── UiIcon.tsx                  # Catálogo de iconos Nerd Fonts (14–16px) con detección en cliente y fallback SVG
 ```
 
-**Structure Decision**: Todo el código de implementación y pruebas se mantiene confinado a `src/components/editor/` y `src/components/backlinks/`. `GraphView.tsx` vive en `src/components/backlinks/` y es importado por `EditorView.tsx` para renderizar la pestaña especial `__graph__` (relación intra-feature permitida entre las dos carpetas exclusivas de `005`). El archivo obsoleto `MarkdownTextarea.tsx` se retira al completar la migración a `MarkdownCodeMirror.tsx`.
+**Structure Decision**: Todo el código de implementación y pruebas se mantiene confinado a `src/components/editor/`, `src/components/backlinks/`, `src/components/sidebar/`, `src/components/icons/` y `src/App.tsx`. `GraphView.tsx` vive en `src/components/backlinks/` y es importado por `EditorView.tsx` para renderizar la pestaña especial `__graph__`. Para *Live Preview*, las decoraciones multilínea (`block: true`) de código cercado, Mermaid, tablas (envueltas en `.mm-table-scroll` con expansión simétrica hasta `calc(100cqi - 48px)` y `scroll-snap-type: x proximity`) y frontmatter colapsado fuera de foco se proveen mediante un `StateField<DecorationSet>` en `cmExtensions.ts`, junto con listas anidadas por clase de nivel (`mm-cm-list-level-0..5` a `1.5em` por nivel igualando a `.mm-preview ul`), líneas de continuación indentadas (`detectListContinuation`) y protección del `*` inicial. `EditorStatusBar.tsx` mantiene contraídos por defecto los contadores de propiedades y etiquetas, y `PropertiesHeader.tsx` permanece contraído por defecto en todos los modos (desplegable bajo demanda). `graphLayout.ts` usa un layout determinista de fuerzas para el grafo global con `viewBox` dinámico en `GraphView.tsx`, zoom centrado hasta `6x`, `computeVisualNodeRadius` y `computeVisualEdgeWidth` para reducir nodos y aristas al acercar manteniendo intacta la fuente de etiquetas. `themeRuntime.ts` mapea tanto tokens `--mm-*` como tokens semánticos de presets Rust (`--bg-primary`, `--text-primary`, etc.) y `shellLayoutModel.ts` garantiza enteros `u8` que suman `100`.
 
 ## Complexity Tracking
 

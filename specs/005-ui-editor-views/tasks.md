@@ -197,3 +197,42 @@ Task: "T021 [P] [US5] Implement deterministic SVG graph layout engine in src/com
 - [X] T033 Set `saveStatus` to `{ kind: "dirty" }` instead of `{ kind: "error" }` when `guardar_nota` throws `VaultError { code: "Conflict" }` in `src/components/editor/editorSession.ts` so `EditorStatusBar` does not display a no-op retry button while `ExternalConflictBanner` is active, and verify in `src/components/editor/editorRevision.test.ts` per FR-007 (contradicts)
 - [X] T034 Add missing `div.mm-callout[data-callout="important"]`, `div.mm-callout[data-callout="caution"]`, `.mm-callout-title`, and `.mm-callout-body` styles in `src/components/editor/editor.css` per FR-004 (partial)
 - [X] T035 Add optional `depth?: number` prop (defaulting to `1`) to `GraphViewProps` in `src/components/backlinks/GraphView.tsx` and forward it to `obtener_grafo` in local mode per contracts/component-contracts.md (partial)
+
+---
+
+## Phase 10: UI Preview Polish (`v2-ui-preview`)
+
+- [X] T036 [P] Redondear `layout_widths` a enteros `u8` que sumen `100` en `src/components/sidebar/shellLayoutModel.ts` y omitir envíos de ancho a `guardar_config` cuando algún panel esté colapsado en `src/App.tsx` + pruebas en `src/components/sidebar/shellLayoutModel.test.ts` per FR-017
+- [X] T037 [P] Mapear tokens semánticos de presets (`--bg-primary`, `--text-primary`, etc.) a `--mm-*` y `data-theme-mode` en `src/components/editor/themeRuntime.ts`, asegurar propagación en vivo desde `SettingsTab.tsx` / `App.tsx` y limpieza de colores fijos en CSS + prueba `paper-light` en `src/components/editor/editorV2.test.ts` per FR-013, FR-017
+- [X] T038 Implementar widgets `StateField` de bloques de código (` ``` ` / `~~~`), diagramas ` ```mermaid ` (con fallback a texto plano) y tablas Markdown en `src/components/editor/cmExtensions.ts` (revelando crudo solo con cursor dentro) y bordes sólidos uniformes (`1px solid var(--mm-border)`) en `src/components/editor/editor.css` + pruebas en `src/components/editor/editorV2.test.ts` per FR-016
+- [X] T039 Mover `SearchPanel` a una pestaña dedicada `"search"` en `src/components/backlinks/BacklinksPanel.tsx`, compactar botones del panel derecho con `title`, corregir scroll vertical en `src/components/backlinks/backlinks.css` / `src/components/sidebar/sidebar.css` y ajustar `src/components/sidebar/Sidebar.tsx` y `src/App.tsx` per FR-015
+- [X] T040 [P] Implementar escalado proporcional (altura/ancho y padding lateral) en `src/components/sidebar/DailyCalendar.tsx` y `src/components/sidebar/sidebar.css` per FR-017
+- [X] T041 [P] Ajustar límite de ancho del editor y lectura a `max-width: 66ch` en `src/components/editor/editor.css` per FR-016
+- [X] T042 [P] Centrar diálogos de acciones de archivo (crear, renombrar, eliminar) en medio de la ventana con backdrop modal y cierre por `Escape` en `src/components/sidebar/Sidebar.tsx` y `src/components/sidebar/sidebar.css` per FR-017
+- [X] T043 Crear catálogo `src/components/icons/UiIcon.tsx` con glifos Nerd Fonts (`14–16px`) + detección cliente y fallback automático a SVG, e integrarlo en `Sidebar.tsx`, `FolderTree.tsx`, `FileList.tsx`, `DailyCalendar.tsx`, `BacklinksPanel.tsx` y `EditorToolbar.tsx` per FR-017
+
+---
+
+## Phase 11: UI Preview Corrective Polish (`v2-ui-preview`)
+
+- [X] T044 Unificar estilos de tablas entre Live Preview (`TableBlockWidget` en `src/components/editor/cmExtensions.ts`) y Modo Lectura (`enhanceTables` en `src/components/editor/MarkdownPreview.tsx`) envolviendo cada `<table>` en `.mm-table-scroll` con `scroll-snap-type: x proximity` y `scroll-snap-align: start` en `src/components/editor/editor.css` per FR-018
+- [X] T045 Renderizar listas anidadas (`-`, `*`, `+`) con indentación y viñetas diferenciadas en Live Preview (`parseUnorderedListLine` y `ListBulletWidget` en `src/components/editor/cmExtensions.ts`, estilos `.mm-cm-list-line` en `src/components/editor/editor.css`) y evitar que `*` al inicio de línea se interprete como cursiva per FR-019
+- [X] T046 Mover los contadores de propiedades y etiquetas a un control colapsable (contraído por defecto) en `src/components/editor/EditorStatusBar.tsx`, ocultar la barra fija superior con `hideToggle` en `src/components/editor/PropertiesHeader.tsx` y `src/components/editor/EditorView.tsx` mostrando propiedades YAML estructuradas en Lectura y bajo demanda en Live Preview, y colapsar `--- ... ---` fuera de foco en `src/components/editor/cmExtensions.ts` per FR-019
+- [X] T047 Mejorar separación del grafo global mediante layout determinista de fuerzas en `src/components/backlinks/graphLayout.ts` y `viewBox` dinámico + filtrado de etiquetas en `src/components/backlinks/GraphView.tsx` per FR-020
+- [X] T048 Sincronizar `specs/005-ui-editor-views/{spec.md,plan.md,tasks.md}`, ampliar pruebas unitarias (`editorV2.test.ts`, `backlinks.test.ts`) y compilar binario `target/release/markman_app`
+
+---
+
+## Phase 12: UI Preview Polish Fase 3 (`v2-ui-preview`)
+
+- [X] T049 Igualar 1:1 la indentación de listas anidadas en Live Preview con Modo Lectura usando clases explícitas `mm-cm-list-level-0..5` en `src/components/editor/cmExtensions.ts` y pasos exactos de `1.5em` + color `var(--mm-text-primary)` en `src/components/editor/editor.css` per FR-019
+- [X] T050 Expandir tablas anchas simétricamente hasta el límite del panel central (`container-type: inline-size` en `.mm-pane--preview` y `.mm-cm-host`, `.mm-table-scroll` con `max-width: calc(100cqi - 48px)` centrado) antes de activar el scroll horizontal campo a campo en `src/components/editor/editor.css` per FR-018
+- [X] T051 Implementar zoom centrado hasta `6x` y reducción progresiva del radio de nodos al acercar (`computeVisualNodeRadius`) manteniendo intacto el tamaño de fuente de `.mm-graph-label` en `src/components/backlinks/GraphView.tsx` + prueba unitaria en `src/components/backlinks/backlinks.test.ts`, sincronizar `specs/005-ui-editor-views/{spec.md,plan.md,tasks.md}` y recompilar `target/release/markman_app` per FR-020
+
+---
+
+## Phase 13: UI Preview Polish Fase 4 (`v2-ui-preview`)
+
+- [X] T052 Ajustar viñeta compacta (`0.85em`) y alinear líneas de continuación indentadas bajo ítems de lista mediante `detectListContinuation` en `src/components/editor/cmExtensions.ts` y `.mm-cm-list-continuation` en `src/components/editor/editor.css` + prueba en `src/components/editor/editorV2.test.ts` per FR-019
+- [X] T053 Quitar propiedades ancladas en Modo Lectura unificando el estado contraído por defecto en todos los modos (`propertiesExpanded` en `src/components/editor/EditorView.tsx`) desplegable con un clic desde `EditorStatusBar` per FR-019
+- [X] T054 Reducir progresivamente el grosor de las aristas del grafo al acercar (`computeVisualEdgeWidth` en `src/components/backlinks/GraphView.tsx` + prueba en `src/components/backlinks/backlinks.test.ts`), sincronizar `specs/005-ui-editor-views/{spec.md,plan.md,tasks.md}` y recompilar `target/release/markman_app` per FR-020

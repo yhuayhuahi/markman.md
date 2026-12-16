@@ -1,4 +1,5 @@
 import type { VaultNode } from "../../types/contracts.ts";
+import { UiIcon } from "../icons/UiIcon.tsx";
 
 export interface FolderTreeProps {
   tree: VaultNode;
@@ -46,11 +47,15 @@ function FolderBranch({
             }}
             aria-label={isExpanded ? `Contraer ${node.name}` : `Expandir ${node.name}`}
           >
-            {childFolders.length > 0 ? (isExpanded ? "▾" : "▸") : "·"}
+            {childFolders.length > 0 ? (
+              <UiIcon name={isExpanded ? "chevron-down" : "chevron-right"} size={13} />
+            ) : (
+              "·"
+            )}
           </button>
         ) : (
           <span className="mm-tree-caret" aria-hidden="true">
-            ⌂
+            <UiIcon name="vault" size={13} />
           </span>
         )}
         <button
@@ -59,7 +64,8 @@ function FolderBranch({
           onClick={() => onSelectFolder(node.path)}
           title={isRoot ? "Raíz de la bóveda" : node.path}
         >
-          {isRoot ? `${node.name} (raíz)` : node.name}
+          <UiIcon name={isExpanded ? "folder-open" : "folder"} size={14} className="mm-tree-icon" />
+          <span>{isRoot ? `${node.name} (raíz)` : node.name}</span>
         </button>
       </div>
       {isExpanded && childFolders.length > 0 && (

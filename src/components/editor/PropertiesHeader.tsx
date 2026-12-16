@@ -12,6 +12,8 @@ export interface PropertiesHeaderProps {
   tags: readonly string[];
   onSelectTag?: (tag: string) => void;
   defaultExpanded?: boolean;
+  expanded?: boolean;
+  hideToggle?: boolean;
 }
 
 export function mapPropertiesToDisplay(
@@ -36,27 +38,36 @@ export function PropertiesHeader({
   tags,
   onSelectTag,
   defaultExpanded = false,
+  expanded: controlledExpanded,
+  hideToggle = false,
 }: PropertiesHeaderProps) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [internalExpanded, setInternalExpanded] = useState(defaultExpanded);
+  const expanded = controlledExpanded ?? internalExpanded;
   const items = mapPropertiesToDisplay(properties);
 
   if (items.length === 0 && tags.length === 0) {
     return null;
   }
 
+  if (hideToggle && !expanded) {
+    return null;
+  }
+
   return (
     <section className="mm-props-header" data-testid="properties-header">
-      <button
-        type="button"
-        className="mm-props-toggle"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-      >
-        <span>{expanded ? "▾" : "▸"}</span>
-        <span>
-          Propiedades ({items.length}) · Etiquetas ({tags.length})
-        </span>
-      </button>
+      {!hideToggle ? (
+        <button
+          type="button"
+          className="mm-props-toggle"
+          aria-expanded={expanded}
+          onClick={() => setInternalExpanded((prev) => !prev)}
+        >
+          <span>{expanded ? "▾" : "▸"}</span>
+          <span>
+            Propiedades ({items.length}) · Etiquetas ({tags.length})
+          </span>
+        </button>
+      ) : null}
 
       {expanded ? (
         <div className="mm-props-content">

@@ -5,7 +5,12 @@ import { EditorState } from "@codemirror/state";
 import { CompletionContext } from "@codemirror/autocomplete";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { buildLivePreviewDecorations, wikilinkCompletionSource } from "./cmExtensions.ts";
+import {
+  buildLivePreviewBlockDecorations,
+  buildLivePreviewDecorations,
+  findLivePreviewBlocks,
+  wikilinkCompletionSource,
+} from "./cmExtensions.ts";
 import { EditorSessionController } from "./editorSession.ts";
 import { applyThemeAndConfig } from "./themeRuntime.ts";
 import { GRAPH_TAB_ID, SETTINGS_TAB_ID, isSpecialTab } from "./specialTabs.ts";
@@ -168,6 +173,112 @@ test("Foundational: applyThemeAndConfig sets typography and preserves neutral bo
   assert.equal(props.get("--mm-md-em-color"), "inherit");
 });
 
+test("FR-013/FR-017: applyThemeAndConfig maps semantic preset tokens for paper-light", () => {
+  const props = new Map<string, string>();
+  const dataset: Record<string, string | undefined> = {};
+  const mockTarget = {
+    dataset,
+    style: {
+      setProperty: (k: string, v: string) => {
+        props.set(k, v);
+      },
+      removeProperty: (k: string) => {
+        props.delete(k);
+        return "";
+      },
+    },
+  };
+  applyThemeAndConfig(
+    {
+      font_family: "Inter",
+      font_size: 15,
+      theme_id: "paper-light",
+      layout_widths: { left: 25, center: 50, right: 25 },
+      collapsed_panels: { left: false, right: false },
+      daily_notes_folder: "daily",
+      templates_folder: "templates",
+    },
+    [
+      {
+        id: "paper-light",
+        name: "Neutral Light",
+        mode: "light",
+        tokens: {
+          "--bg-primary": "#ffffff",
+          "--bg-secondary": "#f8f9fa",
+          "--bg-tertiary": "#f0f4f9",
+          "--text-primary": "#1f1f1f",
+          "--border": "#dadce0",
+          "--accent": "#1a73e8",
+        },
+      },
+    ],
+    mockTarget,
+  );
+  assert.equal(dataset.themeMode, "light");
+  assert.equal(props.get("--mm-bg-base"), "#ffffff");
+  assert.equal(props.get("--mm-bg-editor"), "#ffffff");
+  assert.equal(props.get("--mm-bg-panel"), "#f8f9fa");
+  assert.equal(props.get("--mm-bg-elevated"), "#f0f4f9");
+  assert.equal(props.get("--mm-text-primary"), "#1f1f1f");
+  assert.equal(props.get("--mm-border"), "#dadce0");
+  assert.equal(props.get("--mm-accent"), "#1a73e8");
+});
+
+test("FR-016: Live Preview renders code, mermaid, and tables outside focus and reveals source inside", () => {
+  const md = [
+    "Intro line",
+    "",
+    "```ts",
+    "const x = 1;",
+    "```",
+    "",
+    "~~~mermaid",
+    "graph TD;",
+    "  A-->B;",
+    "~~~",
+    "",
+    "| Col A | Col B |",
+    "| --- | --- |",
+    "| 1 | 2 |",
+  ].join("\n");
+
+  const stateOutside = EditorState.create({
+    doc: md,
+    selection: { anchor: 0 },
+  });
+  const blocks = findLivePreviewBlocks(stateOutside.doc);
+  assert.equal(blocks.length, 3);
+  assert.deepEqual(
+    blocks.map((b) => b.kind),
+    ["code", "mermaid", "table"],
+  );
+
+  const countReplaced = (state: EditorState): number => {
+    const decos = buildLivePreviewBlockDecorations(state);
+    let count = 0;
+    const iter = decos.iter();
+    while (iter.value) {
+      count += 1;
+      iter.next();
+    }
+    return count;
+  };
+
+  // Cursor on line 1 ("Intro line"): all 3 blocks are rendered as widgets
+  assert.equal(countReplaced(stateOutside), 3);
+
+  // Cursor inside the ts code block: code block reveals raw Markdown, other 2 stay widgets
+  const codeLinePos = stateOutside.doc.line(4).from;
+  const stateInCode = EditorState.create({ doc: md, selection: { anchor: codeLinePos } });
+  assert.equal(countReplaced(stateInCode), 2);
+
+  // Cursor inside the table: table reveals raw Markdown, other 2 stay widgets
+  const tableLinePos = stateOutside.doc.line(13).from;
+  const stateInTable = EditorState.create({ doc: md, selection: { anchor: tableLinePos } });
+  assert.equal(countReplaced(stateInTable), 2);
+});
+
 test("US5: PropertiesHeader renders YAML property kinds and clickable #tag chips", () => {
   const mapped = mapPropertiesToDisplay({
     published: true,
@@ -207,4 +318,72 @@ test("US5: SettingsTab clamps font_size to 12..24 and builds self-contained HTML
   assert.match(exported, /<!DOCTYPE html>/);
   assert.match(exported, /<title>Mi Nota<\/title>/);
   assert.match(exported, /<h1>Hola<\/h1>/);
+});
+
+test("FR-019: parseUnorderedListLine handles nested bullets and EditorStatusBar stays compact by default", async () => {
+  const { parseUnorderedListLine, findLivePreviewBlocks } = await import("./cmExtensions.ts");
+  const { EditorStatusBar } = await import("./EditorStatusBar.tsx");
+  const { Text } = await import("@codemirror/state");
+
+  assert.deepEqual(parseUnorderedListLine("- nivel 1"), { level: 0, prefixLength: 2 });
+  assert.deepEqual(parseUnorderedListLine("  * nivel 2"), { level: 1, prefixLength: 4 });
+  assert.deepEqual(parseUnorderedListLine("    + nivel 3"), { level: 2, prefixLength: 6 });
+  assert.equal(parseUnorderedListLine("- [ ] tarea"), null);
+  assert.equal(parseUnorderedListLine("---"), null);
+
+  const doc = Text.of(["---", "title: Demo", "---", "", "| A | B |", "| --- | --- |", "| 1 | 2 |"]);
+  const blocks = findLivePreviewBlocks(doc);
+  assert.equal(blocks[0]?.kind, "frontmatter");
+  assert.equal(blocks[1]?.kind, "table");
+
+  const statusHtml = renderToStaticMarkup(
+    createElement(EditorStatusBar, {
+      saveStatus: { kind: "saved", savedAt: Date.now() },
+      content: "uno dos",
+      onRetry: () => {},
+      onDiscard: () => {},
+      propertiesCount: 3,
+      tagsCount: 2,
+    }),
+  );
+  assert.doesNotMatch(statusHtml, /3 propiedades/);
+  assert.match(statusHtml, /mm-status-extras-toggle/);
+
+  const hiddenPropsHtml = renderToStaticMarkup(
+    createElement(PropertiesHeader, {
+      properties: { status: "draft" },
+      tags: ["#dev"],
+      hideToggle: true,
+      expanded: false,
+    }),
+  );
+  assert.equal(hiddenPropsHtml, "");
+
+  const visiblePropsHtml = renderToStaticMarkup(
+    createElement(PropertiesHeader, {
+      properties: { status: "draft" },
+      tags: ["#dev"],
+      hideToggle: true,
+      expanded: true,
+    }),
+  );
+  assert.match(visiblePropsHtml, /draft/);
+  assert.doesNotMatch(visiblePropsHtml, /mm-props-toggle/);
+});
+
+test("FR-019: detectListContinuation aligns indented continuation lines under list items", async () => {
+  const { detectListContinuation } = await import("./cmExtensions.ts");
+  const { Text } = await import("@codemirror/state");
+
+  const doc = Text.of([
+    "- **Escenario 1**: Despacho.",
+    "  *DADO QUE* hay stock,",
+    "  *CUANDO* confirma,",
+    "",
+    "  Párrafo fuera de lista",
+  ]);
+  assert.equal(detectListContinuation(doc, 1), null);
+  assert.deepEqual(detectListContinuation(doc, 2), { level: 0, indentLength: 2 });
+  assert.deepEqual(detectListContinuation(doc, 3), { level: 0, indentLength: 2 });
+  assert.equal(detectListContinuation(doc, 5), null);
 });

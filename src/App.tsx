@@ -56,6 +56,7 @@ const FALLBACK_CONFIG: VaultConfig = {
 
 export function App() {
   const [vaultTree, setVaultTree] = useState<VaultNode | null>(null);
+  const [vaultKey, setVaultKey] = useState(0);
   const [vaultConfig, setVaultConfig] = useState<VaultConfig>(FALLBACK_CONFIG);
   const [themes, setThemes] = useState<ThemeDefinition[]>([]);
   const [layoutWidths, setLayoutWidths] = useState<LayoutWidths>(DEFAULT_LAYOUT_WIDTHS);
@@ -77,6 +78,8 @@ export function App() {
   const secondaryEditorRef = useRef<EditorViewHandle>(null);
   const widthsRef = useRef(layoutWidths);
   widthsRef.current = layoutWidths;
+  const collapsedRef = useRef(collapsedPanels);
+  collapsedRef.current = collapsedPanels;
   const configRef = useRef(vaultConfig);
   configRef.current = vaultConfig;
 
@@ -131,9 +134,15 @@ export function App() {
   }, [activeNotePath, vaultTree]);
 
   const persistConfig = useCallback(async (nextConfig: VaultConfig) => {
-    setVaultConfig(nextConfig);
+    const normalized: VaultConfig = {
+      ...nextConfig,
+      layout_widths: clampLayoutWidths(nextConfig.layout_widths),
+    };
+    configRef.current = normalized;
+    setVaultConfig(normalized);
     try {
-      const saved = await ipcClient.guardar_config(nextConfig);
+      const saved = await ipcClient.guardar_config(normalized);
+      configRef.current = saved;
       setVaultConfig(saved);
     } catch (reason) {
       setShellError(errorMessage(reason));
@@ -141,6 +150,7 @@ export function App() {
   }, []);
 
   const handleVaultOpened = useCallback((openedTree: VaultNode) => {
+    setVaultKey((k) => k + 1);
     setVaultTree(openedTree);
     setPrimaryPane(createEmptyPaneState());
     setSecondaryPane(createEmptyPaneState());
@@ -153,10 +163,11 @@ export function App() {
       .then(([cfg, loadedThemes]) => {
         const clamped = clampLayoutWidths(cfg.layout_widths);
         const normalizedCfg: VaultConfig = { ...cfg, layout_widths: clamped };
+        configRef.current = normalizedCfg;
         setVaultConfig(normalizedCfg);
         setThemes(loadedThemes);
         setLayoutWidths(clamped);
-        setCollapsedPanels(cfg.collapsed_panels);
+        setCollapsedPanels(DEFAULT_COLLAPSED_PANELS);
         applyThemeAndConfig(normalizedCfg, loadedThemes);
       })
       .catch((reason) => setShellError(errorMessage(reason)));
@@ -177,30 +188,42 @@ export function App() {
 
   const handleToggleCollapse = useCallback(
     (side: "left" | "right", collapsed: boolean) => {
-      const nextCollapsed: CollapsedPanels = { ...collapsedPanels, [side]: collapsed };
+      const nextCollapsed: CollapsedPanels = { ...collapsedRef.current, [side]: collapsed };
+      collapsedRef.current = nextCollapsed;
       setCollapsedPanels(nextCollapsed);
       if (vaultTree) {
-        void persistConfig({ ...configRef.current, collapsed_panels: nextCollapsed });
+        void persistConfig({
+          ...configRef.current,
+          layout_widths: clampLayoutWidths(configRef.current.layout_widths),
+          collapsed_panels: nextCollapsed,
+        });
       }
     },
-    [collapsedPanels, persistConfig, vaultTree],
+    [persistConfig, vaultTree],
   );
 
   const startResize = useCallback(
     (divider: "left" | "right") => {
       const onPointerMove = (event: PointerEvent) => {
+        if (collapsedRef.current.left || collapsedRef.current.right) return;
         const rect = shellRef.current?.getBoundingClientRect();
         if (!rect || rect.width <= 0) return;
         const pct = ((event.clientX - rect.left) / rect.width) * 100;
-        setLayoutWidths((prev) =>
-          divider === "left" ? resizeLeftDivider(prev, pct) : resizeRightDivider(prev, 100 - pct),
-        );
+        setLayoutWidths((prev) => {
+          const next =
+            divider === "left" ? resizeLeftDivider(prev, pct) : resizeRightDivider(prev, 100 - pct);
+          widthsRef.current = next;
+          return next;
+        });
       };
       const onPointerUp = () => {
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onPointerUp);
-        if (vaultTree) {
-          void persistConfig({ ...configRef.current, layout_widths: widthsRef.current });
+        if (vaultTree && !collapsedRef.current.left && !collapsedRef.current.right) {
+          void persistConfig({
+            ...configRef.current,
+            layout_widths: clampLayoutWidths(widthsRef.current),
+          });
         }
       };
       window.addEventListener("pointermove", onPointerMove);
@@ -428,9 +451,10 @@ export function App() {
             onConfigChange={(nextCfg) => {
               const clamped = clampLayoutWidths(nextCfg.layout_widths);
               const normalized = { ...nextCfg, layout_widths: clamped };
+              configRef.current = normalized;
+              widthsRef.current = clamped;
               setVaultConfig(normalized);
               setLayoutWidths(clamped);
-              setCollapsedPanels(nextCfg.collapsed_panels);
               applyThemeAndConfig(normalized, themes);
             }}
           />
@@ -531,6 +555,7 @@ export function App() {
               backlinks={activeDocument?.backlinks ?? []}
               brokenLinks={activeDocument?.broken_links ?? []}
               markdownContent={activePaneState.draft || activeDocument?.content || ""}
+              vaultKey={vaultKey}
               onSelectNote={(path) => openNoteInActivePane(path)}
               onSelectHeading={(headingText, line) => {
                 const targetRef =

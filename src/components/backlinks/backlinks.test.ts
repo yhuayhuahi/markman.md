@@ -8,6 +8,7 @@ import { mapBacklinksToDisplay, toBacklinkDisplayItem } from "./backlinksModel.t
 register(new URL("../editor/tsxTestLoader.mjs", import.meta.url).href);
 
 const { BacklinksPanel } = await import("./BacklinksPanel.tsx");
+const { computeVisualEdgeWidth, computeVisualNodeRadius } = await import("./GraphView.tsx");
 
 test("US3: mapBacklinksToDisplay extracts title without .md and folder prefix", () => {
   assert.deepEqual(toBacklinkDisplayItem("index.md"), {
@@ -144,6 +145,21 @@ test("US5: BacklinksPanel renders Outline H1-H6 when defaultTab='outline'", () =
   assert.match(html, /Detalles/);
 });
 
+test("FR-015: BacklinksPanel renders dedicated Search tab with tooltip titles even when activePath is null", () => {
+  const html = renderToStaticMarkup(
+    createElement(BacklinksPanel, {
+      activePath: null,
+      backlinks: [],
+      brokenLinks: [],
+      defaultTab: "search",
+      onSelectNote: () => {},
+    }),
+  );
+  assert.match(html, /data-testid="right-search-panel"/);
+  assert.match(html, /title="Buscar en la bóveda"/);
+  assert.match(html, /aria-label="Buscar notas"/);
+});
+
 test("US5: graphLayout computes deterministic coordinates and adjacency for tag highlighting", () => {
   const nodes = [
     { id: "index.md", label: "index", kind: "note" as const, degree: 2 },
@@ -177,4 +193,65 @@ test("US5: GraphView renders local and global containers with tag toggle and zoo
   assert.match(html, /Etiquetas/);
   assert.match(html, /Acercar grafo/);
   assert.match(html, /Restablecer vista/);
+});
+
+test("FR-020: global graph layout separates nodes deterministically with finite coordinates", () => {
+  const nodes = Array.from({ length: 16 }, (_, idx) => ({
+    id: `note-${idx}.md`,
+    label: `Note ${idx}`,
+    kind: "note" as const,
+    degree: idx % 4,
+  }));
+  const edges = [
+    { source: "note-0.md", target: "note-1.md", kind: "wikilink" as const },
+    { source: "note-1.md", target: "note-2.md", kind: "wikilink" as const },
+    { source: "note-3.md", target: "note-4.md", kind: "wikilink" as const },
+  ];
+
+  const layoutA = computeDeterministicGraphLayout(nodes, edges, { centerNodeId: null });
+  const layoutB = computeDeterministicGraphLayout(nodes, edges, { centerNodeId: null });
+  assert.deepEqual(layoutA.nodes, layoutB.nodes);
+
+  for (let i = 0; i < layoutA.nodes.length; i++) {
+    const a = layoutA.nodes[i];
+    assert.equal(Number.isFinite(a.x), true);
+    assert.equal(Number.isFinite(a.y), true);
+    for (let j = i + 1; j < layoutA.nodes.length; j++) {
+      const b = layoutA.nodes[j];
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      assert.equal(dist >= 40, true, `Expected nodes ${a.id} and ${b.id} separated, got ${dist}`);
+    }
+  }
+});
+
+test("FR-020: computeVisualNodeRadius shrinks rendered circle size as zoom increases", () => {
+  assert.equal(computeVisualNodeRadius(6, 1), 6);
+  assert.equal(computeVisualNodeRadius(6, 0.5), 6);
+
+  let prevProjected = 6;
+  for (const zoom of [1.5, 2.5, 4, 6]) {
+    const r = computeVisualNodeRadius(6, zoom);
+    const projected = r * zoom;
+    assert.equal(projected >= 2.19, true);
+    assert.equal(projected < prevProjected, true, `Expected projected radius at ${zoom}x (${projected}) < ${prevProjected}`);
+    prevProjected = projected;
+  }
+});
+
+test("FR-020: computeVisualEdgeWidth shrinks rendered edge thickness as zoom increases", () => {
+  assert.equal(computeVisualEdgeWidth(1.2, 1), 1.2);
+  assert.equal(computeVisualEdgeWidth(1.2, 0.5), 1.2);
+
+  let prevProjected = 1.2;
+  for (const zoom of [1.5, 2.5, 4, 6]) {
+    const w = computeVisualEdgeWidth(1.2, zoom);
+    const projected = w * zoom;
+    assert.equal(projected >= 0.44, true);
+    assert.equal(
+      projected < prevProjected,
+      true,
+      `Expected projected edge width at ${zoom}x (${projected}) < ${prevProjected}`,
+    );
+    prevProjected = projected;
+  }
 });

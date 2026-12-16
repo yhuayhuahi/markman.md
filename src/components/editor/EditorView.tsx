@@ -1,4 +1,4 @@
-import { useImperativeHandle, useRef, type Ref } from "react";
+import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { VaultIpcClient } from "../../services/ipc.ts";
 import type { NoteDocument, VaultConfig } from "../../types/contracts.ts";
 import type { EditorViewMode } from "./editorSession.ts";
@@ -103,6 +103,7 @@ export interface EditorViewProps {
 
 export function EditorView(props: EditorViewProps) {
   const cmRef = useRef<MarkdownCodeMirrorHandle | null>(null);
+  const [propertiesExpanded, setPropertiesExpanded] = useState(false);
   const { state, controller } = useEditorSession({
     notePath: props.notePath,
     targetSection: props.targetSection,
@@ -164,6 +165,9 @@ export function EditorView(props: EditorViewProps) {
   };
 
   const modeMeta = MODE_META[state.viewMode];
+
+  const propertiesCount = Object.keys(state.note?.properties ?? {}).length;
+  const tagsCount = state.note?.tags.length ?? 0;
 
   return (
     <section
@@ -229,6 +233,8 @@ export function EditorView(props: EditorViewProps) {
               properties={state.note.properties}
               tags={state.note.tags}
               onSelectTag={props.onSelectTag}
+              expanded={propertiesExpanded}
+              hideToggle
             />
           ) : null}
 
@@ -286,6 +292,10 @@ export function EditorView(props: EditorViewProps) {
           content={state.draftContent}
           onRetry={() => void controller.retryFailedAction()}
           onDiscard={() => controller.discardLocalChanges()}
+          propertiesCount={propertiesCount}
+          tagsCount={tagsCount}
+          propertiesExpanded={propertiesExpanded}
+          onTogglePropertiesPanel={() => setPropertiesExpanded((prev) => !prev)}
         />
       ) : null}
     </section>

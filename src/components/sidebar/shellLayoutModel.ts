@@ -44,7 +44,7 @@ export function createEmptyPaneState(): PaneState {
 }
 
 function roundPct(value: number): number {
-  return Math.round(value * 10) / 10;
+  return Math.round(value);
 }
 
 function clampSide(value: number): number {
@@ -52,14 +52,14 @@ function clampSide(value: number): number {
   return Math.min(MAX_SIDE_WIDTH, Math.max(MIN_SIDE_WIDTH, roundPct(value)));
 }
 
-/** Clamps sidebars to 15%..40% and guarantees center >= 25%. */
+/** Clamps sidebars to integer 15%..40% and guarantees center >= 25% with sum === 100. */
 export function clampLayoutWidths(widths: LayoutWidths): LayoutWidths {
   let left = clampSide(widths.left);
   let right = clampSide(widths.right);
   const maxCombined = 100 - MIN_CENTER_WIDTH;
   if (left + right > maxCombined) {
     const excess = left + right - maxCombined;
-    const takeLeft = Math.min(left - MIN_SIDE_WIDTH, roundPct(excess / 2));
+    const takeLeft = Math.min(left - MIN_SIDE_WIDTH, Math.floor(excess / 2));
     left = roundPct(left - takeLeft);
     right = roundPct(Math.max(MIN_SIDE_WIDTH, right - (excess - takeLeft)));
     if (left + right > maxCombined) {

@@ -1,4 +1,5 @@
 import type { VaultNode } from "../../types/contracts.ts";
+import { UiIcon } from "../icons/UiIcon.tsx";
 
 export interface FileListProps {
   folderPath: string;
@@ -41,7 +42,8 @@ export function FileList({
                   onClick={() => onSelectNote(file.path)}
                   title={file.path}
                 >
-                  {file.name}
+                  <UiIcon name="file" size={14} className="mm-tree-icon" />
+                  <span>{file.name}</span>
                 </button>
                 <span className="mm-tree-actions">
                   <button
@@ -51,7 +53,7 @@ export function FileList({
                     title={`Renombrar ${file.name}`}
                     aria-label={`Renombrar ${file.name}`}
                   >
-                    ✎
+                    <UiIcon name="rename" size={13} />
                   </button>
                   <button
                     type="button"
@@ -60,7 +62,7 @@ export function FileList({
                     title={`Eliminar ${file.name}`}
                     aria-label={`Eliminar ${file.name}`}
                   >
-                    ×
+                    <UiIcon name="trash" size={13} />
                   </button>
                 </span>
               </li>

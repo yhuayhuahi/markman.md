@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { VaultNode } from "../../types/contracts.ts";
+import { UiIcon } from "../icons/UiIcon.tsx";
 import {
   extractDailyNoteDates,
   formatLocalDateIso,
@@ -64,35 +65,38 @@ export function DailyCalendar({
 
   return (
     <section className="mm-daily-calendar" aria-label="Calendario de notas diarias">
-      <header className="mm-calendar-header">
-        <button
-          type="button"
-          className="mm-calendar-nav"
-          onClick={() => shiftMonth(-1)}
-          aria-label="Mes anterior"
-        >
-          ‹
-        </button>
-        <span className="mm-calendar-title">
-          {MONTHS[viewMonth]} {viewYear}
-        </span>
-        <button
-          type="button"
-          className="mm-calendar-nav"
-          onClick={() => shiftMonth(1)}
-          aria-label="Mes siguiente"
-        >
-          ›
-        </button>
-      </header>
+      <div className="mm-calendar-inner">
+        <header className="mm-calendar-header">
+          <button
+            type="button"
+            className="mm-calendar-nav"
+            onClick={() => shiftMonth(-1)}
+            aria-label="Mes anterior"
+            title="Mes anterior"
+          >
+            <UiIcon name="chevron-left" size={14} />
+          </button>
+          <span className="mm-calendar-title">
+            {MONTHS[viewMonth]} {viewYear}
+          </span>
+          <button
+            type="button"
+            className="mm-calendar-nav"
+            onClick={() => shiftMonth(1)}
+            aria-label="Mes siguiente"
+            title="Mes siguiente"
+          >
+            <UiIcon name="chevron-right" size={14} />
+          </button>
+        </header>
 
-      <div className="mm-calendar-grid mm-calendar-weekdays" aria-hidden="true">
-        {WEEKDAYS.map((day) => (
-          <span key={day}>{day}</span>
-        ))}
-      </div>
+        <div className="mm-calendar-grid mm-calendar-weekdays" aria-hidden="true">
+          {WEEKDAYS.map((day) => (
+            <span key={day}>{day}</span>
+          ))}
+        </div>
 
-      <div className="mm-calendar-grid">
+        <div className="mm-calendar-grid">
         {cells.map((day, idx) => {
           if (day === null) {
             return <span key={`pad-${idx}`} className="mm-calendar-pad" />;
@@ -127,6 +131,7 @@ export function DailyCalendar({
             </button>
           );
         })}
+        </div>
       </div>
     </section>
   );
