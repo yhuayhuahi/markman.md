@@ -26,6 +26,9 @@ export interface VaultIpcClient {
   crear_nota(path: string, content: string): Promise<NoteDocument>;
   eliminar_nota(path: string): Promise<void>;
   renombrar_nota(old_path: string, new_path: string): Promise<NoteDocument>;
+  crear_carpeta(path: string): Promise<VaultNode>;
+  renombrar_carpeta(old_path: string, new_path: string): Promise<VaultNode>;
+  eliminar_carpeta(path: string): Promise<VaultNode>;
   previsualizar_md(content: string): Promise<string>;
   buscar_notas(query: string): Promise<SearchHit[]>;
   leer_config(): Promise<VaultConfig>;
@@ -68,6 +71,18 @@ function validateVaultPath(rawPath: string): string {
     normalized === ".md"
   ) {
     throw makeError("InvalidName", `Invalid note name: ${rawPath}`);
+  }
+  return normalized;
+}
+
+function validateFolderPath(rawPath: string): string {
+  const normalized = assertSafeRelativePath(rawPath);
+  if (
+    normalized.length === 0 ||
+    /[<>:"|?*\x00-\x1f]/.test(normalized) ||
+    normalized.split("/").some((segment) => segment.endsWith(".md"))
+  ) {
+    throw makeError("InvalidName", `Invalid folder name: ${rawPath}`);
   }
   return normalized;
 }
@@ -269,7 +284,11 @@ function buildInitialNotes(): Map<string, MockNoteRecord> {
   ]);
 }
 
-function buildTree(rootName: string, paths: string[]): VaultNode {
+function buildTree(
+  rootName: string,
+  paths: string[],
+  folders: Iterable<string> = [],
+): VaultNode {
   const root: VaultNode = {
     name: rootName,
     path: "",
@@ -277,12 +296,17 @@ function buildTree(rootName: string, paths: string[]): VaultNode {
     children: [],
   };
 
-  for (const fullPath of [...paths].sort()) {
+  const entries = [
+    ...paths.map((path) => ({ path, isFile: true })),
+    ...[...folders].map((path) => ({ path, isFile: false })),
+  ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
+  for (const { path: fullPath, isFile: entryIsFile } of entries) {
     const parts = fullPath.split("/");
     let current = root;
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
-      const isFile = i === parts.length - 1;
+      const isFile = entryIsFile && i === parts.length - 1;
       const partialPath = parts.slice(0, i + 1).join("/");
       let child = current.children.find((c) => c.name === part);
       if (!child) {
@@ -303,12 +327,14 @@ function buildTree(rootName: string, paths: string[]): VaultNode {
 class MockVaultProvider implements VaultIpcClient {
   private vaultRoot: string | null = null;
   private notes = buildInitialNotes();
+  private folders = new Set<string>();
   private config: VaultConfig = defaultVaultConfig();
   private listeners = new Set<(event: ExternalChangeEvent) => void>();
 
   reset(): void {
     this.vaultRoot = null;
     this.notes = buildInitialNotes();
+    this.folders = new Set();
     this.config = defaultVaultConfig();
     this.listeners.clear();
   }
@@ -364,11 +390,93 @@ class MockVaultProvider implements VaultIpcClient {
     }
     this.vaultRoot = root_path;
     this.notes = buildInitialNotes();
+    this.folders = new Set();
     this.config = defaultVaultConfig();
     const name =
       root_path.replaceAll("\\", "/").split("/").filter(Boolean).pop() ??
       "vault";
-    return buildTree(name, [...this.notes.keys()]);
+    return this.tree(name);
+  }
+
+  private tree(name?: string): VaultNode {
+    const root = this.ensureOpen();
+    const rootName =
+      name ?? root.replaceAll("\\", "/").split("/").filter(Boolean).pop() ?? "vault";
+    return buildTree(rootName, [...this.notes.keys()], this.folders);
+  }
+
+  private folderExists(path: string): boolean {
+    const prefix = `${path}/`;
+    return (
+      this.folders.has(path) ||
+      [...this.notes.keys(), ...this.folders].some((p) => p.startsWith(prefix))
+    );
+  }
+
+  private registerFolder(path: string): void {
+    const parts = path.split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      this.folders.add(parts.slice(0, i).join("/"));
+    }
+  }
+
+  async crear_carpeta(path: string): Promise<VaultNode> {
+    this.ensureOpen();
+    const valid = validateFolderPath(path);
+    if (this.folderExists(valid)) {
+      throw makeError("AlreadyExists", `Folder already exists: ${valid}`);
+    }
+    this.registerFolder(valid);
+    return this.tree();
+  }
+
+  async renombrar_carpeta(old_path: string, new_path: string): Promise<VaultNode> {
+    this.ensureOpen();
+    const from = validateFolderPath(old_path);
+    const to = validateFolderPath(new_path);
+    if (!this.folderExists(from)) {
+      throw makeError("NotFound", `Folder not found: ${from}`);
+    }
+    if (to === from || this.folderExists(to)) {
+      throw makeError("AlreadyExists", `Destination folder already exists: ${to}`);
+    }
+    if (to.startsWith(`${from}/`)) {
+      throw makeError("InvalidName", `A folder cannot be moved into itself: ${to}`);
+    }
+    const prefix = `${from}/`;
+    const remap = (path: string) => `${to}${path.slice(from.length)}`;
+    const moved = new Map<string, MockNoteRecord>();
+    for (const [path, record] of this.notes) {
+      if (path.startsWith(prefix)) {
+        moved.set(remap(path), { ...record, path: remap(path) });
+        this.notes.delete(path);
+      }
+    }
+    for (const [path, record] of moved) this.notes.set(path, record);
+    for (const folder of [...this.folders]) {
+      if (folder === from || folder.startsWith(prefix)) {
+        this.folders.delete(folder);
+        this.registerFolder(remap(folder));
+      }
+    }
+    this.registerFolder(to);
+    return this.tree();
+  }
+
+  async eliminar_carpeta(path: string): Promise<VaultNode> {
+    this.ensureOpen();
+    const valid = validateFolderPath(path);
+    if (!this.folderExists(valid)) {
+      throw makeError("NotFound", `Folder not found: ${valid}`);
+    }
+    const prefix = `${valid}/`;
+    for (const note of [...this.notes.keys()]) {
+      if (note.startsWith(prefix)) this.notes.delete(note);
+    }
+    for (const folder of [...this.folders]) {
+      if (folder === valid || folder.startsWith(prefix)) this.folders.delete(folder);
+    }
+    return this.tree();
   }
 
   async leer_nota(path: string): Promise<NoteDocument> {
@@ -587,6 +695,10 @@ export function createTauriIpcClient(transport: {
     eliminar_nota: (path) => call("eliminar_nota", { path }),
     renombrar_nota: (old_path, new_path) =>
       call("renombrar_nota", { old_path, new_path }),
+    crear_carpeta: (path) => call("crear_carpeta", { path }),
+    renombrar_carpeta: (old_path, new_path) =>
+      call("renombrar_carpeta", { old_path, new_path }),
+    eliminar_carpeta: (path) => call("eliminar_carpeta", { path }),
     previsualizar_md: (content) => call("previsualizar_md", { content }),
     buscar_notas: (query) => call("buscar_notas", { query }),
     leer_config: () => call("leer_config", {}),
@@ -637,6 +749,10 @@ export const leer_config = () => ipcClient.leer_config();
 export const guardar_config = (config: VaultConfig) =>
   ipcClient.guardar_config(config);
 export const listar_temas = () => ipcClient.listar_temas();
+export const crear_carpeta = (path: string) => ipcClient.crear_carpeta(path);
+export const renombrar_carpeta = (old_path: string, new_path: string) =>
+  ipcClient.renombrar_carpeta(old_path, new_path);
+export const eliminar_carpeta = (path: string) => ipcClient.eliminar_carpeta(path);
 export const obtener_grafo = (query?: GraphQuery) =>
   ipcClient.obtener_grafo(query);
 export const subscribeVaultChanged = (
