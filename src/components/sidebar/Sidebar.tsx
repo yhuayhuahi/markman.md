@@ -6,13 +6,18 @@ import { FileList } from "./FileList.tsx";
 import { FolderTree } from "./FolderTree.tsx";
 import {
   applyChange,
+  collectNotePaths,
   errorMessage,
+  findFolderNode,
   formatLocalDateIso,
+  isInsideFolder,
   listDirectFiles,
   listTemplates,
   parentFolder,
   pruneExpandedFolders,
+  remapFolderPath,
   renderTemplateContent,
+  toFolderPath,
   toNotePath,
 } from "./sidebarModel.ts";
 import "./sidebar.css";
@@ -27,6 +32,8 @@ export interface SidebarProps {
   onTreeChange?: (tree: VaultNode) => void;
   onNoteRenamed?: (oldPath: string, newPath: string) => void;
   onNoteDeleted?: (path: string) => void;
+  onFolderRenamed?: (oldPath: string, newPath: string) => void;
+  onFolderDeleted?: (path: string) => void;
   onOpenSettings?: () => void;
   onOpenGraph?: () => void;
   onCollapse?: () => void;
@@ -40,7 +47,10 @@ export interface SidebarProps {
 type Dialog =
   | { kind: "create"; folder: string; value: string; templatePath: string }
   | { kind: "rename"; path: string; value: string }
-  | { kind: "delete"; path: string };
+  | { kind: "delete"; path: string }
+  | { kind: "createFolder"; parent: string; value: string }
+  | { kind: "renameFolder"; path: string; value: string }
+  | { kind: "deleteFolder"; path: string; notes: number };
 
 export function Sidebar({
   activePath,
@@ -51,6 +61,8 @@ export function Sidebar({
   onTreeChange,
   onNoteRenamed,
   onNoteDeleted,
+  onFolderRenamed,
+  onFolderDeleted,
   onOpenSettings,
   onOpenGraph,
   onCollapse,
@@ -186,6 +198,14 @@ export function Sidebar({
     event.preventDefault();
     if (!dialog) return;
     void run(async () => {
+      if (
+        dialog.kind === "createFolder" ||
+        dialog.kind === "renameFolder" ||
+        dialog.kind === "deleteFolder"
+      ) {
+        await submitFolder(dialog);
+        return;
+      }
       if (dialog.kind === "delete") {
         await prepareMutation(dialog.path);
         await ipc.eliminar_nota(dialog.path);
@@ -220,6 +240,40 @@ export function Sidebar({
       }
       if (base) setExpanded((current) => new Set(current).add(base));
     });
+  }
+
+  async function submitFolder(
+    action: Extract<Dialog, { kind: "createFolder" | "renameFolder" | "deleteFolder" }>,
+  ) {
+    if (action.kind === "createFolder") {
+      const target = toFolderPath(action.parent, action.value);
+      const next = await ipc.crear_carpeta(target);
+      commitTree(() => next);
+      setExpanded((current) => new Set(current).add(action.parent));
+      setFolder(target);
+      return;
+    }
+    // Folder mutations move or remove many notes: save/flush every open editor first.
+    await prepareMutation(null);
+    if (action.kind === "renameFolder") {
+      const target = toFolderPath(parentFolder(action.path), action.value);
+      const next = await ipc.renombrar_carpeta(action.path, target);
+      commitTree(() => next);
+      setFolder((current) => remapFolderPath(current, action.path, target));
+      setExpanded(
+        (current) =>
+          new Set([...current].map((path) => remapFolderPath(path, action.path, target))),
+      );
+      onFolderRenamed?.(action.path, target);
+      return;
+    }
+    const next = await ipc.eliminar_carpeta(action.path);
+    commitTree(() => next);
+    setFolder((current) =>
+      isInsideFolder(current, action.path) ? parentFolder(action.path) : current,
+    );
+    setExpanded((current) => pruneExpandedFolders(next, current));
+    onFolderDeleted?.(action.path);
   }
 
   function closeDialog() {
@@ -257,6 +311,16 @@ export function Sidebar({
               <UiIcon name="plus" size={15} />
             </button>
           )}
+          {tree && (
+            <button
+              type="button"
+              onClick={() => setDialog({ kind: "createFolder", parent: folder, value: "" })}
+              title="Nueva carpeta"
+              aria-label="Nueva carpeta"
+            >
+              <UiIcon name="folder-plus" size={15} />
+            </button>
+          )}
           {onOpenGraph && (
             <button type="button" onClick={onOpenGraph} title="Abrir grafo" aria-label="Abrir grafo">
               <UiIcon name="graph" size={15} />
@@ -292,6 +356,26 @@ export function Sidebar({
           <form className="mm-sidebar-dialog" onSubmit={submit}>
           {dialog.kind === "delete" ? (
             <p>¿Eliminar «{dialog.path}»? No se puede deshacer.</p>
+          ) : dialog.kind === "deleteFolder" ? (
+            <p>
+              ¿Eliminar la carpeta «{dialog.path}»
+              {dialog.notes > 0
+                ? ` y sus ${dialog.notes} ${dialog.notes === 1 ? "nota" : "notas"}`
+                : ""}
+              ? No se puede deshacer.
+            </p>
+          ) : dialog.kind === "createFolder" || dialog.kind === "renameFolder" ? (
+            <label>
+              {dialog.kind === "createFolder"
+                ? `Nueva carpeta en ${dialog.parent || "la raíz"}`
+                : `Nuevo nombre de la carpeta ${dialog.path}`}
+              <input
+                autoFocus
+                value={dialog.value}
+                onChange={(event) => setDialog({ ...dialog, value: event.target.value })}
+                onKeyDown={(event) => event.key === "Escape" && closeDialog()}
+              />
+            </label>
           ) : (
             <>
               <label>
@@ -326,7 +410,9 @@ export function Sidebar({
             </>
           )}
           <div className="mm-sidebar-dialog-actions">
-            <button type="submit">{dialog.kind === "delete" ? "Eliminar" : "Aceptar"}</button>
+            <button type="submit">
+              {dialog.kind === "delete" || dialog.kind === "deleteFolder" ? "Eliminar" : "Aceptar"}
+            </button>
             <button type="button" onClick={closeDialog}>
               Cancelar
             </button>
@@ -349,6 +435,17 @@ export function Sidebar({
             expandedFolders={expanded}
             onSelectFolder={setFolder}
             onToggleFolder={toggleFolder}
+            busy={busy}
+            onRenameFolder={(node) =>
+              setDialog({ kind: "renameFolder", path: node.path, value: node.name })
+            }
+            onDeleteFolder={(node) =>
+              setDialog({
+                kind: "deleteFolder",
+                path: node.path,
+                notes: collectNotePaths(findFolderNode(tree, node.path)).length,
+              })
+            }
           />
           <FileList
             folderPath={folder}

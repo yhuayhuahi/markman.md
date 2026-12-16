@@ -6,8 +6,10 @@ import {
   clampLayoutWidths,
   closeTabInPane,
   createEmptyPaneState,
+  deleteFolderInPane,
   deleteNoteInPane,
   openNoteInPane,
+  renameFolderInPane,
   renameNoteInPane,
   resizeLeftDivider,
   resizeRightDivider,
@@ -73,5 +75,27 @@ describe("shellLayoutModel", () => {
     assert.match(html, /<!DOCTYPE html>/);
     assert.match(html, /<title>Nota &lt;1&gt; &amp; &quot;Test&quot;<\/title>/);
     assert.match(html, /<h1>Hola<\/h1>/);
+  });
+});
+
+describe("folder changes in panes", () => {
+  const pane = () => {
+    let state = createEmptyPaneState();
+    for (const path of ["a/x.md", "a/sub/y.md", "ab/z.md", "root.md"]) {
+      state = openNoteInPane(state, path);
+    }
+    return openNoteInPane(state, "a/sub/y.md");
+  };
+
+  it("moves tabs and selection with a renamed folder", () => {
+    const next = renameFolderInPane(pane(), "a", "b/c");
+    assert.deepEqual(next.tabs, ["b/c/x.md", "b/c/sub/y.md", "ab/z.md", "root.md"]);
+    assert.equal(next.selection?.path, "b/c/sub/y.md");
+  });
+
+  it("closes only the tabs inside a deleted folder", () => {
+    const next = deleteFolderInPane(pane(), "a");
+    assert.deepEqual(next.tabs, ["ab/z.md", "root.md"]);
+    assert.equal(next.selection?.path, "root.md");
   });
 });

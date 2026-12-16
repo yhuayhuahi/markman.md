@@ -19,11 +19,13 @@ import {
   DailyCalendar,
   DEFAULT_COLLAPSED_PANELS,
   DEFAULT_LAYOUT_WIDTHS,
+  deleteFolderInPane,
   deleteNoteInPane,
   errorMessage,
   formatLocalDateIso,
   openNoteInPane,
   QuickSwitcher,
+  renameFolderInPane,
   renameNoteInPane,
   resizeLeftDivider,
   resizeRightDivider,
@@ -406,6 +408,14 @@ export function App() {
           onNoteDeleted={(path) => {
             setPrimaryPane((prev) => deleteNoteInPane(prev, path));
             setSecondaryPane((prev) => deleteNoteInPane(prev, path));
+          }}
+          onFolderRenamed={(oldPath, newPath) => {
+            setPrimaryPane((prev) => renameFolderInPane(prev, oldPath, newPath));
+            setSecondaryPane((prev) => renameFolderInPane(prev, oldPath, newPath));
+          }}
+          onFolderDeleted={(path) => {
+            setPrimaryPane((prev) => deleteFolderInPane(prev, path));
+            setSecondaryPane((prev) => deleteFolderInPane(prev, path));
           }}
           onOpenSettings={() => setSpecialView(SETTINGS_TAB_ID)}
           onOpenGraph={() => setSpecialView(GRAPH_TAB_ID)}

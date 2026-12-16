@@ -1,4 +1,5 @@
 import type { CollapsedPanels, LayoutWidths, NoteDocument } from "../../types/contracts.ts";
+import { isInsideFolder, remapFolderPath } from "./sidebarModel.ts";
 
 export type ShellSpecialView = "__settings__" | "__graph__";
 
@@ -114,6 +115,24 @@ export function renameNoteInPane(pane: PaneState, oldPath: string, newPath: stri
 
 export function deleteNoteInPane(pane: PaneState, deletedPath: string): PaneState {
   return closeTabInPane(pane, deletedPath);
+}
+
+/** Follows the notes of a renamed folder: open tabs, selection and document move with it. */
+export function renameFolderInPane(pane: PaneState, oldFolder: string, newFolder: string): PaneState {
+  const move = (path: string) => remapFolderPath(path, oldFolder, newFolder);
+  return {
+    ...pane,
+    tabs: pane.tabs.map(move),
+    selection: pane.selection ? { ...pane.selection, path: move(pane.selection.path) } : null,
+    document: pane.document ? { ...pane.document, path: move(pane.document.path) } : null,
+  };
+}
+
+/** Closes every tab that lived inside a deleted folder. */
+export function deleteFolderInPane(pane: PaneState, folder: string): PaneState {
+  return pane.tabs
+    .filter((tab) => isInsideFolder(tab, folder))
+    .reduce((current, tab) => closeTabInPane(current, tab), pane);
 }
 
 function escapeHtml(text: string): string {
