@@ -615,3 +615,70 @@ fn us4_200_mixed_mutations_preserve_v2_graph_tags_and_properties_parity() {
         );
     }
 }
+
+#[test]
+fn folder_operations_keep_graph_search_and_tree_consistent() {
+    let vault = tempdir().unwrap();
+    let root = vault.path();
+    fs::create_dir_all(root.join("proyectos")).unwrap();
+    fs::write(root.join("proyectos/idea.md"), "# Idea\n\nneedle único").unwrap();
+    fs::write(root.join("hub.md"), "# Hub\n\n[[idea]]").unwrap();
+    let mut service = VaultService::new();
+    service.open_vault(root.to_str().unwrap()).unwrap();
+    assert_eq!(
+        service.read_note("proyectos/idea.md").unwrap().backlinks,
+        ["hub.md"]
+    );
+
+    let tree = service.create_folder("vacia/interna").unwrap();
+    assert!(
+        tree.children
+            .iter()
+            .any(|node| node.path == "vacia" && node.is_dir)
+    );
+    assert!(matches!(
+        service.create_folder("proyectos"),
+        Err(VaultError::AlreadyExists(_))
+    ));
+
+    let tree = service.rename_folder("proyectos", "archivo/2026").unwrap();
+    assert!(tree.children.iter().all(|node| node.path != "proyectos"));
+    assert_eq!(
+        service.search_notes("needle").unwrap()[0].path,
+        "archivo/2026/idea.md"
+    );
+    assert_eq!(
+        service.read_note("archivo/2026/idea.md").unwrap().backlinks,
+        ["hub.md"]
+    );
+    assert!(service.read_note("proyectos/idea.md").is_err());
+
+    service.delete_folder("archivo").unwrap();
+    assert!(!root.join("archivo").exists());
+    assert!(service.search_notes("needle").unwrap().is_empty());
+    assert!(matches!(
+        service.delete_folder("archivo"),
+        Err(VaultError::NotFound(_))
+    ));
+    assert!(matches!(
+        service.create_folder("../fuera"),
+        Err(VaultError::InvalidName(_) | VaultError::PathTraversal(_))
+    ));
+}
+
+#[test]
+fn folder_delete_refuses_non_note_files_and_keeps_indexes() {
+    let vault = tempdir().unwrap();
+    let root = vault.path();
+    fs::create_dir_all(root.join("mixta")).unwrap();
+    fs::write(root.join("mixta/nota.md"), "# N\n\nneedle").unwrap();
+    fs::write(root.join("mixta/foto.png"), [0u8]).unwrap();
+    let mut service = VaultService::new();
+    service.open_vault(root.to_str().unwrap()).unwrap();
+    assert!(service.delete_folder("mixta").is_err());
+    assert!(root.join("mixta/foto.png").is_file());
+    assert_eq!(
+        service.search_notes("needle").unwrap()[0].path,
+        "mixta/nota.md"
+    );
+}

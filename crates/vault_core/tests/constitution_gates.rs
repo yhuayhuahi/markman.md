@@ -123,7 +123,7 @@ fn gate_tauri_commands_respect_line_limit_and_no_unwrapped_panics() {
             i += 1;
         }
     }
-    assert_eq!(command_count, 12, "expected exactly 12 #[tauri::command] handlers");
+    assert_eq!(command_count, 15, "expected exactly 15 #[tauri::command] handlers");
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn gate_atomic_writes_path_traversal_xss_and_no_global_html_cache() {
 }
 
 #[test]
-fn gate_12_commands_and_dtos_parity_across_rust_and_ts() {
+fn gate_15_commands_and_dtos_parity_across_rust_and_ts() {
     let root = repo_root();
     let domain_rs = fs::read_to_string(root.join("crates/vault_core/src/domain.rs")).expect("domain.rs");
     let contracts_ts = fs::read_to_string(root.join("src/types/contracts.ts")).expect("contracts.ts");
@@ -223,6 +223,9 @@ fn gate_12_commands_and_dtos_parity_across_rust_and_ts() {
         "guardar_config",
         "listar_temas",
         "obtener_grafo",
+        "crear_carpeta",
+        "renombrar_carpeta",
+        "eliminar_carpeta",
     ] {
         assert!(lib_rs.contains(&format!("fn {cmd}(")), "lib.rs missing command {cmd}");
         assert!(ipc_ts.contains(&format!("{cmd}:")), "ipc.ts missing command {cmd}");

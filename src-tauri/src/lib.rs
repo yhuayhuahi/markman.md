@@ -27,7 +27,9 @@ fn forward_vault_events<R: Runtime>(
             let result = retry_reconciliation(
                 || {
                     let state = app.state::<AppState>();
-                    let Ok(mut service) = state.0.lock() else { return Ok(false) };
+                    let Ok(mut service) = state.0.lock() else {
+                        return Ok(false);
+                    };
                     let active = service.reconcile_external_change(generation, &event)?;
                     if active {
                         // Queue the event before another command can replace this vault.
@@ -111,10 +113,7 @@ mod commands {
     }
 
     #[tauri::command(rename_all = "snake_case")]
-    pub fn leer_nota(
-        state: State<'_, AppState>,
-        path: String,
-    ) -> Result<NoteDocument, VaultError> {
+    pub fn leer_nota(state: State<'_, AppState>, path: String) -> Result<NoteDocument, VaultError> {
         let svc = state.0.lock().map_err(|_| lock_error())?;
         svc.read_note(&path)
     }
@@ -144,6 +143,34 @@ mod commands {
     pub fn eliminar_nota(state: State<'_, AppState>, path: String) -> Result<(), VaultError> {
         let mut svc = state.0.lock().map_err(|_| lock_error())?;
         svc.delete_note(&path)
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub fn crear_carpeta(
+        state: State<'_, AppState>,
+        path: String,
+    ) -> Result<VaultNode, VaultError> {
+        let mut svc = state.0.lock().map_err(|_| lock_error())?;
+        svc.create_folder(&path)
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub fn renombrar_carpeta(
+        state: State<'_, AppState>,
+        old_path: String,
+        new_path: String,
+    ) -> Result<VaultNode, VaultError> {
+        let mut svc = state.0.lock().map_err(|_| lock_error())?;
+        svc.rename_folder(&old_path, &new_path)
+    }
+
+    #[tauri::command(rename_all = "snake_case")]
+    pub fn eliminar_carpeta(
+        state: State<'_, AppState>,
+        path: String,
+    ) -> Result<VaultNode, VaultError> {
+        let mut svc = state.0.lock().map_err(|_| lock_error())?;
+        svc.delete_folder(&path)
     }
 
     #[tauri::command(rename_all = "snake_case")]
@@ -213,8 +240,9 @@ mod commands {
 }
 
 pub use commands::{
-    abrir_boveda, buscar_notas, crear_nota, eliminar_nota, guardar_config, guardar_nota,
-    leer_config, leer_nota, listar_temas, obtener_grafo, previsualizar_md, renombrar_nota,
+    abrir_boveda, buscar_notas, crear_carpeta, crear_nota, eliminar_carpeta, eliminar_nota,
+    guardar_config, guardar_nota, leer_config, leer_nota, listar_temas, obtener_grafo,
+    previsualizar_md, renombrar_carpeta, renombrar_nota,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -229,6 +257,9 @@ pub fn run() {
             commands::crear_nota,
             commands::eliminar_nota,
             commands::renombrar_nota,
+            commands::crear_carpeta,
+            commands::renombrar_carpeta,
+            commands::eliminar_carpeta,
             commands::previsualizar_md,
             commands::buscar_notas,
             commands::leer_config,
@@ -259,7 +290,10 @@ mod tests {
         );
         assert_eq!(result, Ok(true));
         assert_eq!(attempts, 3);
-        assert_eq!(waits, [Duration::from_millis(50), Duration::from_millis(150)]);
+        assert_eq!(
+            waits,
+            [Duration::from_millis(50), Duration::from_millis(150)]
+        );
     }
 
     #[test]
@@ -298,9 +332,13 @@ mod tests {
 
     #[test]
     fn app_state_delegates_without_panic_when_vault_closed() {
-        let state = super::AppState(std::sync::Mutex::new(vault_core::service::VaultService::new()));
+        let state = super::AppState(std::sync::Mutex::new(
+            vault_core::service::VaultService::new(),
+        ));
         let guard = state.0.lock().expect("mutex should not be poisoned");
-        let err = guard.read_note("index.md").expect_err("closed vault must return VaultNotOpen");
+        let err = guard
+            .read_note("index.md")
+            .expect_err("closed vault must return VaultNotOpen");
         assert!(matches!(err, VaultError::VaultNotOpen(_)));
     }
 

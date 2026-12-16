@@ -75,6 +75,16 @@ pub(super) fn normalize_folder(raw: &str) -> Result<String, VaultError> {
     Ok(segments.join("/"))
 }
 
+/// Like `normalize_folder`, for folders of notes: a segment ending in `.md` would
+/// look like a note in the tree, so it is refused.
+pub(super) fn normalize_vault_folder(raw: &str) -> Result<String, VaultError> {
+    let folder = normalize_folder(raw)?;
+    if folder.split('/').any(is_note_name) {
+        return Err(VaultError::InvalidName(raw.into()));
+    }
+    Ok(folder)
+}
+
 /// Joins `relative` to the canonical `root`, rejecting symlinks that escape it.
 pub(super) fn resolve(root: &Path, relative: &str) -> Result<PathBuf, VaultError> {
     let full = root.join(relative);
