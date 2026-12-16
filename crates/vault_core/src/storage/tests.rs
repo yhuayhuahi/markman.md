@@ -678,3 +678,57 @@ fn folder_operations_never_echo_as_external_changes() {
     let seen = drain(&events);
     assert!(seen.is_empty(), "{seen:?}");
 }
+
+
+#[cfg(windows)]
+#[test]
+fn atomic_replacement_retries_a_handle_that_denies_delete() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (dir, _) = vault();
+    let path = dir.path().join("index.md");
+    let mut handle = Some(OpenOptions::new().read(true).share_mode(3).open(&path).unwrap());
+    let mut attempts = 0;
+    write_atomically(&path, "saved", |from, to| {
+        replace_note(from, to, || {
+            attempts += 1;
+            if attempts == 2 {
+                drop(handle.take());
+            }
+            Ok(())
+        })
+    }).unwrap();
+
+    assert_eq!(attempts, 2);
+    assert_eq!(fs::read_to_string(path).unwrap(), "saved");
+}
+
+#[cfg(windows)]
+#[test]
+fn atomic_replacement_revalidates_after_a_sharing_failure() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (dir, _) = vault();
+    let path = dir.path().join("index.md");
+    let original = fs::read_to_string(&path).unwrap();
+    let mut handle = Some(OpenOptions::new().read(true).share_mode(3).open(&path).unwrap());
+    let mut attempts = 0;
+    let result = write_atomically(&path, "local draft", |from, to| {
+        replace_note(from, to, || {
+            attempts += 1;
+            if attempts == 2 {
+                drop(handle.take());
+                fs::write(to, "external revision")?;
+            }
+            if fs::read_to_string(to)? != original {
+                return Err(io::Error::other("note revision changed"));
+            }
+            Ok(())
+        })
+    });
+
+    assert_eq!(result.unwrap_err().to_string(), "note revision changed");
+    assert_eq!(attempts, 2);
+    assert_eq!(fs::read_to_string(path).unwrap(), "external revision");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}

@@ -103,12 +103,14 @@ impl LocalVaultStorage {
         let mut known = vault.lock();
         let mut conflict = false;
         let result = write_atomically(&full, content, |from, to| {
-            // Check after staging the write, immediately before the atomic rename.
-            if note_revision(&fs::read_to_string(to)?) != expected_revision {
-                conflict = true;
-                return Err(io::Error::other("note revision changed"));
-            }
-            fs::rename(from, to)
+            replace_note(from, to, || {
+                // Recheck the revision before every attempt to publish.
+                if note_revision(&fs::read_to_string(to)?) != expected_revision {
+                    conflict = true;
+                    return Err(io::Error::other("note revision changed"));
+                }
+                Ok(())
+            })
         });
         if conflict {
             return Err(VaultError::Conflict(relative));
@@ -129,6 +131,21 @@ pub(crate) fn note_revision(content: &str) -> String {
     let mut hasher = DefaultHasher::new();
     content.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
+}
+
+/// An open Windows handle can temporarily deny an atomic replacement.
+fn replace_note(from: &Path, to: &Path, mut validate: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for delay in [10, 25, 50] {
+        validate()?;
+        match fs::rename(from, to) {
+            Err(error) if cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    validate()?;
+    fs::rename(from, to)
 }
 
 /// Writes and syncs a hidden sibling of `target`, then lets `publish` move it.
@@ -265,7 +282,7 @@ impl VaultStorage for LocalVaultStorage {
         let vault = self.vault()?;
         let (relative, full) = vault.existing(relative_path)?;
         let mut known = vault.lock();
-        write_atomically(&full, content, |from, to| fs::rename(from, to))
+        write_atomically(&full, content, |from, to| replace_note(from, to, || Ok(())))
             .map_err(|e| io_error(&relative, &e))?;
         vault.remember(&mut known, &relative, &full);
         Ok(())
