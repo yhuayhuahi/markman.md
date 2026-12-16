@@ -30,14 +30,22 @@ pub(super) type Snapshot = BTreeMap<String, Option<Stamp>>;
 
 /// Hidden entries and symlinks are skipped; unreadable subfolders are ignored.
 pub(super) fn snapshot(root: &Path) -> io::Result<Snapshot> {
+    snapshot_dir(root, "")
+}
+
+/// Same as `snapshot`, for the folder `directory` whose vault path is `prefix`.
+/// Entries are keyed by their full vault path; `directory` itself is not listed.
+pub(super) fn snapshot_dir(directory: &Path, prefix: &str) -> io::Result<Snapshot> {
     let mut entries = Snapshot::new();
-    let mut pending = vec![(root.to_path_buf(), String::new())];
+    let mut first = true;
+    let mut pending = vec![(directory.to_path_buf(), prefix.to_string())];
     while let Some((directory, prefix)) = pending.pop() {
         let listing = match fs::read_dir(&directory) {
             Ok(listing) => listing,
-            Err(error) if prefix.is_empty() => return Err(error),
+            Err(error) if std::mem::take(&mut first) => return Err(error),
             Err(_) => continue,
         };
+        first = false;
         for entry in listing.flatten() {
             let (Ok(name), Ok(kind)) = (entry.file_name().into_string(), entry.file_type()) else {
                 continue;

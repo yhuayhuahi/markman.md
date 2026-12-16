@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { SaveStatus } from "./editorSession.ts";
 
 export interface EditorStatusBarProps {
@@ -5,6 +6,12 @@ export interface EditorStatusBarProps {
   content: string;
   onRetry: () => void;
   onDiscard: () => void;
+  onExportHtml?: () => void;
+  onExportPdf?: () => void;
+  propertiesCount?: number;
+  tagsCount?: number;
+  propertiesExpanded?: boolean;
+  onTogglePropertiesPanel?: () => void;
 }
 
 function countWords(text: string): number {
@@ -18,7 +25,15 @@ export function EditorStatusBar({
   content,
   onRetry,
   onDiscard,
+  onExportHtml,
+  onExportPdf,
+  propertiesCount = 0,
+  tagsCount = 0,
+  propertiesExpanded = false,
+  onTogglePropertiesPanel,
 }: EditorStatusBarProps) {
+  const [extrasExpanded, setExtrasExpanded] = useState(false);
+
   if (saveStatus.kind === "idle") {
     return null;
   }
@@ -83,6 +98,57 @@ export function EditorStatusBar({
       <span className="mm-status-metrics">
         {words} {words === 1 ? "palabra" : "palabras"} · {chars} car.
       </span>
+
+      <button
+        type="button"
+        className="mm-status-extras-toggle"
+        aria-expanded={extrasExpanded}
+        title={
+          extrasExpanded
+            ? "Ocultar contadores de propiedades y etiquetas"
+            : "Mostrar contadores de propiedades y etiquetas"
+        }
+        onClick={() => setExtrasExpanded((prev) => !prev)}
+      >
+        {extrasExpanded ? "▾" : "▸"}
+      </button>
+
+      {extrasExpanded ? (
+        <button
+          type="button"
+          className="mm-status-extras-btn"
+          aria-pressed={propertiesExpanded}
+          onClick={onTogglePropertiesPanel}
+          title={
+            propertiesExpanded
+              ? "Ocultar panel de propiedades"
+              : "Mostrar panel de propiedades"
+          }
+        >
+          {propertiesCount} {propertiesCount === 1 ? "propiedad" : "propiedades"} ·{" "}
+          {tagsCount} {tagsCount === 1 ? "etiqueta" : "etiquetas"}
+        </button>
+      ) : null}
+
+      {onExportHtml ? (
+        <button
+          type="button"
+          className="mm-status-action"
+          onClick={onExportHtml}
+        >
+          Exportar HTML
+        </button>
+      ) : null}
+
+      {onExportPdf ? (
+        <button
+          type="button"
+          className="mm-status-action"
+          onClick={onExportPdf}
+        >
+          Exportar PDF
+        </button>
+      ) : null}
     </aside>
   );
 }

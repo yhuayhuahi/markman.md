@@ -25,7 +25,7 @@ pub(crate) fn markdown_options() -> Options {
 }
 
 /// Byte ranges of code and raw HTML, in document order.
-fn excluded_ranges(markdown: &str) -> Vec<Range<usize>> {
+pub(crate) fn excluded_ranges(markdown: &str) -> Vec<Range<usize>> {
     Parser::new_ext(markdown, markdown_options())
         .into_offset_iter()
         .filter(|(event, _)| {
@@ -40,9 +40,63 @@ fn excluded_ranges(markdown: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
-fn is_excluded(ranges: &[Range<usize>], position: usize) -> bool {
+pub(crate) fn is_excluded(ranges: &[Range<usize>], position: usize) -> bool {
     let next = ranges.partition_point(|range| range.start <= position);
     next > 0 && position < ranges[next - 1].end
+}
+
+/// Result of splitting optional closed YAML frontmatter on line 1 from the Markdown body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FrontmatterSplit<'a> {
+    /// Inner YAML text between opening `---` and closing `---` or `...`, if closed.
+    pub frontmatter: Option<&'a str>,
+    /// Remaining Markdown body after the closing delimiter (or the full document when `None`).
+    pub body: &'a str,
+    /// Byte offset in the original document where `body` starts.
+    pub body_offset: usize,
+}
+
+/// Splits a closed YAML frontmatter block starting on line 1 (`---` ... `---` or `...`).
+///
+/// If line 1 is not `---` or no closing delimiter exists, returns `frontmatter: None` and the
+/// full document as `body` with `body_offset: 0`.
+pub(crate) fn strip_frontmatter(markdown: &str) -> FrontmatterSplit<'_> {
+    let mut lines = markdown.split_inclusive('\n');
+    let Some(first) = lines.next() else {
+        return FrontmatterSplit {
+            frontmatter: None,
+            body: markdown,
+            body_offset: 0,
+        };
+    };
+    if first.trim_end_matches(['\r', '\n']).trim_end_matches([' ', '\t']) != "---" {
+        return FrontmatterSplit {
+            frontmatter: None,
+            body: markdown,
+            body_offset: 0,
+        };
+    }
+
+    let fm_start = first.len();
+    let mut offset = fm_start;
+    for line in lines {
+        let trimmed = line.trim_end_matches(['\r', '\n']).trim_end_matches([' ', '\t']);
+        if trimmed == "---" || trimmed == "..." {
+            let body_offset = offset + line.len();
+            return FrontmatterSplit {
+                frontmatter: Some(&markdown[fm_start..offset]),
+                body: &markdown[body_offset..],
+                body_offset,
+            };
+        }
+        offset += line.len();
+    }
+
+    FrontmatterSplit {
+        frontmatter: None,
+        body: markdown,
+        body_offset: 0,
+    }
 }
 
 fn non_empty(text: &str) -> Option<String> {
@@ -88,10 +142,13 @@ pub(crate) fn find_wikilinks(markdown: &str) -> Vec<(Range<usize>, WikiLinkRef)>
         nested: bool,
     }
 
-    let excluded = excluded_ranges(markdown);
+    let split = strip_frontmatter(markdown);
+    let body = split.body;
+    let base = split.body_offset;
+    let excluded = excluded_ranges(body);
     let mut found = Vec::new();
     let mut offset = 0;
-    for line in markdown.split_inclusive('\n') {
+    for line in body.split_inclusive('\n') {
         let bytes = line.as_bytes();
         let mut open: Vec<Open> = Vec::new();
         let mut i = 0;
@@ -114,7 +171,7 @@ pub(crate) fn find_wikilinks(markdown: &str) -> Vec<(Range<usize>, WikiLinkRef)>
                 if current.nested {
                     found.truncate(current.found_before);
                 } else if let Some(link) = parse_inner(&line[current.start + 2..i]) {
-                    found.push((offset + current.start..offset + i + 2, link));
+                    found.push((base + offset + current.start..base + offset + i + 2, link));
                 }
                 if let Some(parent) = open.last_mut() {
                     parent.nested = true;

@@ -1,26 +1,33 @@
-import { useImperativeHandle, type Ref } from "react";
+import { useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { VaultIpcClient } from "../../services/ipc.ts";
-import type { NoteDocument } from "../../types/contracts.ts";
+import type { NoteDocument, VaultConfig } from "../../types/contracts.ts";
 import type { EditorViewMode } from "./editorSession.ts";
 import { EditorStatusBar } from "./EditorStatusBar.tsx";
 import { EditorToolbar } from "./EditorToolbar.tsx";
 import { ExternalConflictBanner } from "./ExternalConflictBanner.tsx";
+import {
+  MarkdownCodeMirror,
+  type MarkdownCodeMirrorHandle,
+} from "./MarkdownCodeMirror.tsx";
 import { MarkdownPreview } from "./MarkdownPreview.tsx";
-import { MarkdownTextarea } from "./MarkdownTextarea.tsx";
+import { PropertiesHeader } from "./PropertiesHeader.tsx";
+import { SettingsTab } from "./SettingsTab.tsx";
+import { GRAPH_TAB_ID, SETTINGS_TAB_ID, isSpecialTab } from "./specialTabs.ts";
+import { GraphView } from "../backlinks/GraphView.tsx";
 import { useEditorSession } from "./useEditorSession.ts";
 import { classifyAnchorClick } from "./wikilinkDom.ts";
 import "./editor.css";
 
-const MODE_CYCLE_ORDER: readonly EditorViewMode[] = ["edit", "split", "preview"];
+const MODE_CYCLE_ORDER: readonly EditorViewMode[] = ["live", "preview", "source"];
 
 const MODE_META: Record<EditorViewMode, { label: string; nextLabel: string }> = {
-  edit: { label: "Edición", nextLabel: "Dividida" },
-  split: { label: "Dividida", nextLabel: "Lectura" },
-  preview: { label: "Lectura", nextLabel: "Edición" },
+  live: { label: "Live Preview", nextLabel: "Lectura" },
+  preview: { label: "Lectura", nextLabel: "Fuente" },
+  source: { label: "Fuente", nextLabel: "Live Preview" },
 };
 
 function ModeIcon({ mode }: { mode: EditorViewMode }) {
-  if (mode === "edit") {
+  if (mode === "live") {
     return (
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
         <path d="M12 20h9" />
@@ -28,11 +35,11 @@ function ModeIcon({ mode }: { mode: EditorViewMode }) {
       </svg>
     );
   }
-  if (mode === "split") {
+  if (mode === "source") {
     return (
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <line x1="12" y1="4" x2="12" y2="20" />
+        <polyline points="16 18 22 12 16 6" />
+        <polyline points="8 6 2 12 8 18" />
       </svg>
     );
   }
@@ -46,15 +53,18 @@ function ModeIcon({ mode }: { mode: EditorViewMode }) {
 
 export interface EditorViewHandle {
   prepareVaultMutation(path: string | null): Promise<boolean>;
+  scrollToHeading?(headingText: string, line?: number): void;
 }
 
 export interface EditorViewProps {
   ref?: Ref<EditorViewHandle>;
   vaultMutationPending?: boolean;
-  /** Ruta relativa de la nota abierta, o null si no hay nota seleccionada. */
+  /** Ruta relativa de la nota abierta (o SpecialTabId), o null si no hay nota seleccionada. */
   notePath: string | null;
   /** Lista de rutas abiertas como pestañas (solo rutas, sin caché HTML en RAM). */
   openTabs?: readonly string[];
+  /** Rutas relativas de las notas de la bóveda para autocompletado `[[`. */
+  vaultNotePaths?: readonly string[];
   /** Callback al seleccionar otra pestaña (ejecutado tras flush saliente exitoso). */
   onSelectTab?: (path: string) => void;
   /** Callback al cerrar una pestaña (ejecutado tras flush saliente exitoso si es la activa). */
@@ -67,10 +77,16 @@ export interface EditorViewProps {
   onExpandRight?: () => void;
   /** Sección opcional (#seccion) a la que desplazar al abrir/renderizar la nota. */
   targetSection?: string | null;
-  /** Modo de vista inicial si el padre no controla el estado (default: "split"). */
+  /** Modo de vista inicial si el padre no controla el estado (default: "live"). */
   defaultViewMode?: EditorViewMode;
   /** Callback cuando el usuario hace clic en un [[wikilink]] válido (emitido tras flush saliente exitoso si estaba sucia). */
   onNavigate?: (targetPath: string, section?: string) => void;
+  /** Callback al pulsar una etiqueta `#tag` en las propiedades de la nota. */
+  onSelectTag?: (tag: string) => void;
+  /** Callback cuando cambia el borrador en memoria (alimenta Outline en vivo). */
+  onDraftChange?: (draft: string, activePath: string | null) => void;
+  /** Callback cuando cambia la configuración desde la pestaña `__settings__`. */
+  onConfigChange?: (config: VaultConfig) => void;
   /** Callback cuando la nota activa cambia de ruta (`Renamed`) o se revierte a la ruta vigente tras fallo de flush (`FR-008`). */
   onActivePathChange?: (newPath: string) => void;
   /** Callback cuando la nota activa se cierra (tanto tras `Deleted` limpio como tras `Deleted` sucio + "Descartar y cerrar"). */
@@ -86,31 +102,41 @@ export interface EditorViewProps {
 }
 
 export function EditorView(props: EditorViewProps) {
+  const cmRef = useRef<MarkdownCodeMirrorHandle | null>(null);
+  const [propertiesExpanded, setPropertiesExpanded] = useState(false);
   const { state, controller } = useEditorSession({
     notePath: props.notePath,
     targetSection: props.targetSection,
     defaultViewMode: props.defaultViewMode,
     ipc: props.ipc,
     onDocumentChange: props.onDocumentChange,
+    onDraftChange: props.onDraftChange,
     onActivePathChange: props.onActivePathChange,
     onNoteClosed: props.onNoteClosed,
   });
 
-  useImperativeHandle(props.ref, () => ({
-    async prepareVaultMutation(path) {
-      const current = controller.getState();
-      if (path !== null && path !== current.activePath) return true;
-      if (current.conflict) return false;
-      return controller.flushSave();
-    },
-  }), [controller]);
-
-  const showEditor = state.viewMode === "edit" || state.viewMode === "split";
-  const showPreview = state.viewMode === "preview" || state.viewMode === "split";
-  const workspaceClass =
-    state.viewMode === "split"
-      ? "mm-editor-workspace mm-editor-workspace--split"
-      : "mm-editor-workspace";
+  useImperativeHandle(
+    props.ref,
+    () => ({
+      async prepareVaultMutation(path) {
+        const current = controller.getState();
+        if (path !== null && path !== current.activePath) return true;
+        if (current.conflict) return false;
+        return controller.flushSave();
+      },
+      scrollToHeading(headingText: string, line?: number) {
+        const current = controller.getState();
+        if (current.viewMode === "preview") {
+          controller.openNote(current.activePath, headingText);
+          return;
+        }
+        if (typeof line === "number" && line > 0) {
+          cmRef.current?.scrollToLine(line);
+        }
+      },
+    }),
+    [controller],
+  );
 
   const cycleViewMode = () => {
     const idx = MODE_CYCLE_ORDER.indexOf(state.viewMode);
@@ -140,8 +166,15 @@ export function EditorView(props: EditorViewProps) {
 
   const modeMeta = MODE_META[state.viewMode];
 
+  const propertiesCount = Object.keys(state.note?.properties ?? {}).length;
+  const tagsCount = state.note?.tags.length ?? 0;
+
   return (
-    <section className="mm-editor-shell" aria-label="Área de edición de nota" inert={props.vaultMutationPending}>
+    <section
+      className="mm-editor-shell"
+      aria-label="Área de edición de nota"
+      inert={props.vaultMutationPending}
+    >
       <EditorToolbar
         activePath={state.activePath}
         openTabs={props.openTabs}
@@ -169,6 +202,18 @@ export function EditorView(props: EditorViewProps) {
             Selecciona una carpeta y abre una nota desde el explorador para comenzar a escribir o leer.
           </p>
         </div>
+      ) : state.activePath === SETTINGS_TAB_ID ? (
+        <SettingsTab ipc={props.ipc} onConfigChange={props.onConfigChange} />
+      ) : state.activePath === GRAPH_TAB_ID ? (
+        <div className="mm-graph-tab">
+          <GraphView
+            mode="global"
+            ipc={props.ipc}
+            onSelectNote={(targetPath) => {
+              props.onNavigate?.(targetPath);
+            }}
+          />
+        </div>
       ) : (
         <div className="mm-editor-stage">
           <button
@@ -183,18 +228,18 @@ export function EditorView(props: EditorViewProps) {
             <span>{modeMeta.label}</span>
           </button>
 
-          <div className={workspaceClass}>
-            {showEditor ? (
-              <div className="mm-pane mm-pane--editor">
-                <MarkdownTextarea
-                  value={state.draftContent}
-                  disabled={state.isLoading || props.vaultMutationPending}
-                  onChange={(next) => controller.updateDraft(next)}
-                />
-              </div>
-            ) : null}
+          {state.note ? (
+            <PropertiesHeader
+              properties={state.note.properties}
+              tags={state.note.tags}
+              onSelectTag={props.onSelectTag}
+              expanded={propertiesExpanded}
+              hideToggle
+            />
+          ) : null}
 
-            {showPreview ? (
+          <div className="mm-editor-workspace">
+            {state.viewMode === "preview" ? (
               <div className="mm-pane mm-pane--preview">
                 <MarkdownPreview
                   html={state.previewHtml}
@@ -225,17 +270,32 @@ export function EditorView(props: EditorViewProps) {
                   }}
                 />
               </div>
-            ) : null}
+            ) : (
+              <div className="mm-pane mm-pane--editor">
+                <MarkdownCodeMirror
+                  ref={cmRef}
+                  value={state.draftContent}
+                  mode={state.viewMode}
+                  disabled={state.isLoading || props.vaultMutationPending}
+                  vaultNotePaths={props.vaultNotePaths}
+                  onChange={(next) => controller.updateDraft(next)}
+                />
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {state.activePath !== null ? (
+      {state.activePath !== null && !isSpecialTab(state.activePath) ? (
         <EditorStatusBar
           saveStatus={state.saveStatus}
           content={state.draftContent}
           onRetry={() => void controller.retryFailedAction()}
           onDiscard={() => controller.discardLocalChanges()}
+          propertiesCount={propertiesCount}
+          tagsCount={tagsCount}
+          propertiesExpanded={propertiesExpanded}
+          onTogglePropertiesPanel={() => setPropertiesExpanded((prev) => !prev)}
         />
       ) : null}
     </section>

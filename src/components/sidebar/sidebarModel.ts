@@ -9,6 +9,23 @@ export function toNotePath(folder: string, input: string): string {
   return folder ? `${folder}/${withExtension}` : withExtension;
 }
 
+/** Folder path from what the user typed: no surrounding slashes, `/` separators. */
+export function toFolderPath(parent: string, input: string): string {
+  const name = input.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+  if (name.length === 0) return "";
+  return parent ? `${parent}/${name}` : name;
+}
+
+/** True when `path` is `folder` itself or lives anywhere under it. */
+export function isInsideFolder(path: string, folder: string): boolean {
+  return folder !== "" && (path === folder || path.startsWith(`${folder}/`));
+}
+
+/** Where `path` ends up after folder `oldFolder` is renamed to `newFolder`. */
+export function remapFolderPath(path: string, oldFolder: string, newFolder: string): string {
+  return isInsideFolder(path, oldFolder) ? `${newFolder}${path.slice(oldFolder.length)}` : path;
+}
+
 export function parentFolder(path: string): string {
   return path.slice(0, Math.max(0, path.lastIndexOf("/")));
 }
@@ -95,4 +112,119 @@ export function applyChange(tree: VaultNode, event: ExternalChangeEvent): VaultN
     }
   }
   return build(tree.name, entries);
+}
+
+function normalizeFolder(folder: string): string {
+  return folder.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+}
+
+/** Finds a folder node by relative path (`""` returns root). */
+export function findFolderNode(tree: VaultNode | null, folderPath: string): VaultNode | null {
+  if (!tree) return null;
+  const target = normalizeFolder(folderPath);
+  if (target === "") return tree;
+  const stack: VaultNode[] = [...tree.children];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (!node.is_dir) continue;
+    if (node.path === target) return node;
+    for (const child of node.children) {
+      if (child.is_dir) stack.push(child);
+    }
+  }
+  return null;
+}
+
+/** Direct `.md` children of `folderPath` (or root when `""`). */
+export function listDirectFiles(tree: VaultNode | null, folderPath: string): VaultNode[] {
+  const folder = findFolderNode(tree, folderPath);
+  if (!folder) return [];
+  return folder.children.filter((child) => !child.is_dir);
+}
+
+/** Collects all `.md` relative paths in depth-first order. */
+export function collectNotePaths(tree: VaultNode | null): string[] {
+  if (!tree) return [];
+  const paths: string[] = [];
+  const walk = (node: VaultNode) => {
+    for (const child of node.children) {
+      if (child.is_dir) walk(child);
+      else paths.push(child.path);
+    }
+  };
+  walk(tree);
+  return paths;
+}
+
+/** Keeps only expanded folder paths that still exist in `tree`. */
+export function pruneExpandedFolders(
+  tree: VaultNode | null,
+  expanded: ReadonlySet<string>,
+): Set<string> {
+  if (!tree || expanded.size === 0) return new Set();
+  const valid = new Set<string>();
+  const walk = (node: VaultNode) => {
+    if (node.is_dir && expanded.has(node.path)) valid.add(node.path);
+    for (const child of node.children) {
+      if (child.is_dir) walk(child);
+    }
+  };
+  walk(tree);
+  return valid;
+}
+
+/** Lists `.md` template files under `templatesFolder`, or `[]` if absent/empty. */
+export function listTemplates(tree: VaultNode | null, templatesFolder: string): VaultNode[] {
+  const folder = normalizeFolder(templatesFolder);
+  if (!tree || !folder) return [];
+  const root = findFolderNode(tree, folder);
+  if (!root) return [];
+  const templates: VaultNode[] = [];
+  const walk = (node: VaultNode) => {
+    for (const child of node.children) {
+      if (child.is_dir) walk(child);
+      else if (/\.md$/i.test(child.name)) templates.push(child);
+    }
+  };
+  walk(root);
+  return templates;
+}
+
+/** Substitutes `{{date}}` and `{{title}}` in a template string. */
+export function renderTemplateContent(
+  templateContent: string,
+  targetPath: string,
+  dateIso: string,
+): string {
+  const baseName = targetPath.slice(targetPath.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+  return templateContent
+    .replaceAll("{{date}}", dateIso)
+    .replaceAll("{{title}}", baseName);
+}
+
+/** Formats a Date as local `YYYY-MM-DD`. */
+export function formatLocalDateIso(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** Builds `<dailyNotesFolder>/YYYY-MM-DD.md` relative path. */
+export function toDailyNotePath(dailyNotesFolder: string, dateIso: string): string {
+  const folder = normalizeFolder(dailyNotesFolder);
+  return folder ? `${folder}/${dateIso}.md` : `${dateIso}.md`;
+}
+
+/** Extracts `YYYY-MM-DD` dates that already have a daily note in `tree`. */
+export function extractDailyNoteDates(tree: VaultNode | null, dailyNotesFolder: string): Set<string> {
+  const folder = findFolderNode(tree, dailyNotesFolder);
+  const dates = new Set<string>();
+  if (!folder) return dates;
+  for (const child of folder.children) {
+    if (child.is_dir) continue;
+    const match = /^(\d{4}-\d{2}-\d{2})\.md$/i.exec(child.name);
+    if (match) dates.add(match[1]);
+  }
+  return dates;
 }

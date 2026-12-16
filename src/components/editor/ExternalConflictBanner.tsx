@@ -24,6 +24,7 @@ export function ExternalConflictBanner({
           className="mm-banner mm-banner--warn"
           role="alert"
           data-testid="external-conflict-banner"
+          data-conflict-source={conflict.source}
         >
           <span className="mm-banner-message">
             La nota <strong>{conflict.path}</strong> cambió externamente mientras tenías cambios sin guardar. El auto-guardado está pausado.
@@ -50,6 +51,7 @@ export function ExternalConflictBanner({
           className="mm-banner mm-banner--warn"
           role="alert"
           data-testid="external-conflict-banner"
+          data-conflict-source={conflict.source}
         >
           <span className="mm-banner-message">
             La nota <strong>{conflict.oldPath}</strong> se renombró externamente a{" "}

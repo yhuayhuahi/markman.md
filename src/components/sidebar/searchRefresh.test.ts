@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { register } from "node:module";
 import { it } from "node:test";
 import { JSDOM } from "jsdom";
-import { act, createElement } from "react";
+import { act, createElement, Fragment, useState } from "react";
 import { emitMockVaultChange, ipcClient, resetMockSession, type VaultIpcClient } from "../../services/ipc.ts";
-import type { SearchHit } from "../../types/contracts.ts";
+import type { SearchHit, VaultNode } from "../../types/contracts.ts";
 
 register("../editor/tsxTestLoader.mjs", import.meta.url);
 
@@ -19,6 +19,7 @@ it("refreshes a live query on rename and deletion, and ignores older responses",
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { createRoot } = await import("react-dom/client");
   const { Sidebar } = await import("./Sidebar.tsx");
+  const { BacklinksPanel } = await import("../backlinks/BacklinksPanel.tsx");
   resetMockSession();
 
   const container = window.document.querySelector("main")!;
@@ -44,9 +45,9 @@ it("refreshes a live query on rename and deletion, and ignores older responses",
   };
   const clickNoteAction = async (note: string, action: string) => {
     const row = Array.from(container.querySelectorAll(".mm-tree-row")).find(
-      (item) => item.querySelector(".mm-tree-name")?.textContent === note,
+      (item) => item.querySelector(".mm-tree-label")?.getAttribute("title") === note + ".md",
     );
-    const button = row?.querySelector<HTMLButtonElement>(`button[title="${action}"]`);
+    const button = row?.querySelector<HTMLButtonElement>(`button[title="${action} ${note}.md"]`);
     assert.ok(button, `${action}: ${note}`);
     await act(async () => button.click());
   };
@@ -67,12 +68,29 @@ it("refreshes a live query on rename and deletion, and ignores older responses",
   );
 
   try {
-    await act(async () => root.render(createElement(Sidebar, {
-      activePath: null,
-      ipc: ipc as VaultIpcClient,
-      onSelectNote() {},
-      pickFolder: async () => "/mock/search-regression",
-    })));
+    function Workspace() {
+      const [tree, setTree] = useState<VaultNode | null>(null);
+      return createElement(Fragment, null,
+        createElement(Sidebar, {
+          activePath: null,
+          ipc: ipc as VaultIpcClient,
+          onSelectNote() {},
+          onVaultOpened: setTree,
+          onTreeChange: setTree,
+          pickFolder: async () => "/mock/search-regression",
+        }),
+        createElement(BacklinksPanel, {
+          activePath: null,
+          backlinks: [],
+          brokenLinks: [],
+          defaultTab: "search",
+          ipc: ipc as VaultIpcClient,
+          vaultTree: tree,
+          onSelectNote() {},
+        }),
+      );
+    }
+    await act(async () => root.render(createElement(Workspace)));
     await click(".mm-sidebar header button");
     await type('input[type="search"]', "Bienvenido");
     await advanceSearch();

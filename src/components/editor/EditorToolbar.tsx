@@ -1,3 +1,6 @@
+import { UiIcon } from "../icons/UiIcon.tsx";
+import { GRAPH_TAB_ID, SETTINGS_TAB_ID } from "./specialTabs.ts";
+
 export interface EditorToolbarProps {
   activePath: string | null;
   openTabs?: readonly string[];
@@ -10,9 +13,21 @@ export interface EditorToolbarProps {
 }
 
 function getTabLabel(path: string): string {
+  if (path === SETTINGS_TAB_ID) return "Configuración";
+  if (path === GRAPH_TAB_ID) return "Grafo global";
   const parts = path.split("/").filter(Boolean);
   const file = parts[parts.length - 1] ?? path;
   return file.replace(/\.md$/i, "");
+}
+
+function SpecialTabIcon({ path }: { path: string }) {
+  if (path === SETTINGS_TAB_ID) {
+    return <UiIcon name="settings" size={13} />;
+  }
+  if (path === GRAPH_TAB_ID) {
+    return <UiIcon name="graph" size={13} />;
+  }
+  return null;
 }
 
 export function EditorToolbar({
@@ -42,10 +57,7 @@ export function EditorToolbar({
           aria-label="Mostrar explorador"
           onClick={onExpandLeft}
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="2" />
-            <line x1="9" y1="3" x2="9" y2="21" />
-          </svg>
+          <UiIcon name="panel-left-open" size={15} />
         </button>
       ) : null}
 
@@ -61,12 +73,13 @@ export function EditorToolbar({
                 key={tabPath}
                 role="tab"
                 aria-selected={isActive}
-                title={tabPath}
+                title={label}
                 className={`mm-tab${isActive ? " mm-tab--active" : ""}`}
                 onClick={() => {
                   if (!isActive) onSelectTab?.(tabPath);
                 }}
               >
+                <SpecialTabIcon path={tabPath} />
                 <span className="mm-tab-label">{label}</span>
                 {onCloseTab ? (
                   <button
@@ -96,10 +109,7 @@ export function EditorToolbar({
           aria-label="Mostrar panel de relaciones"
           onClick={onExpandRight}
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="2" />
-            <line x1="15" y1="3" x2="15" y2="21" />
-          </svg>
+          <UiIcon name="panel-right-open" size={15} />
         </button>
       ) : null}
     </header>

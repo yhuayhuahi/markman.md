@@ -2,14 +2,76 @@
  * Exact 1:1 TypeScript mirror of `crates/vault_core/src/domain.rs`.
  */
 
+export type PropertyValue = boolean | number | string | string[];
+
 export interface NoteDocument {
   path: string;
   title: string;
   content: string;
   revision: string;
   html: string;
+  properties: Record<string, PropertyValue>;
+  tags: string[];
   backlinks: string[];
   broken_links: string[];
+}
+
+export interface LayoutWidths {
+  left: number;
+  center: number;
+  right: number;
+}
+
+export interface CollapsedPanels {
+  left: boolean;
+  right: boolean;
+}
+
+export interface VaultConfig {
+  font_family: string;
+  font_size: number;
+  theme_id: string;
+  layout_widths: LayoutWidths;
+  collapsed_panels: CollapsedPanels;
+  daily_notes_folder: string;
+  templates_folder: string;
+}
+
+export type ThemeMode = "dark" | "light";
+
+export interface ThemeDefinition {
+  id: string;
+  name: string;
+  mode: ThemeMode;
+  tokens: Record<string, string>;
+}
+
+export type GraphNodeKind = "note" | "tag";
+
+export interface GraphNode {
+  id: string;
+  label: string;
+  kind: GraphNodeKind;
+  degree: number;
+}
+
+export type GraphEdgeKind = "wikilink" | "tag";
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  kind: GraphEdgeKind;
+}
+
+export interface VaultGraphSnapshot {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export interface GraphQuery {
+  include_tags?: boolean;
+  center_path?: string;
+  depth?: number;
 }
 
 export interface VaultNode {

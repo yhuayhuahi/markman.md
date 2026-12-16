@@ -3,8 +3,8 @@
 use std::sync::mpsc::Receiver;
 
 use crate::domain::{
-    ExternalChangeEvent,
-    LinkGraph, MarkdownRenderer, NoteDocument, SearchHit, SearchIndex, VaultError, VaultNode,
+    ExternalChangeEvent, GraphQuery, LinkGraph, MarkdownRenderer, NoteDocument, SearchHit,
+    SearchIndex, ThemeDefinition, VaultConfig, VaultError, VaultGraphSnapshot, VaultNode,
     VaultStorage, WikiLinkParser,
 };
 use crate::graph::MemoryLinkGraph;
@@ -81,8 +81,14 @@ impl VaultService {
                 Err(_) if tolerate_unreadable => continue,
                 Err(error) => return Err(error),
             };
-            graph.upsert_note(path, &self.parser.extract_wikilinks(&content), &[]);
-            search.upsert_note(path, &note_title(path, &content), &content);
+            let links = self.parser.extract_wikilinks(&content);
+            let properties = self.parser.extract_properties(&content);
+            let tags = self.parser.extract_tags(&content);
+            let title = note_title(path, &content);
+            graph.upsert_note(path, &links, &[]);
+            graph.upsert_note_tags(path, &tags);
+            search.upsert_note(path, &title, &content);
+            search.upsert_note_metadata(path, &tags, &properties);
         }
         Ok((graph, search))
     }
@@ -122,9 +128,14 @@ impl VaultService {
             Ok(content) => self.index_note(path, &content),
             Err(VaultError::NotFound(_)) | Err(VaultError::InvalidName(_)) => {
                 let prefix = format!("{path}/");
-                let removed = self.paths.as_deref().unwrap_or_default()
+                let removed = self
+                    .paths
+                    .as_deref()
+                    .unwrap_or_default()
                     .iter()
-                    .filter(|candidate| candidate.as_str() == path || candidate.starts_with(&prefix))
+                    .filter(|candidate| {
+                        candidate.as_str() == path || candidate.starts_with(&prefix)
+                    })
                     .cloned()
                     .collect::<Vec<_>>();
                 if !removed.is_empty() {
@@ -159,7 +170,8 @@ impl VaultService {
         expected_revision: &str,
     ) -> Result<NoteDocument, VaultError> {
         let path = self.storage.normalized_note_path(relative_path)?;
-        self.storage.save_note_if_current(&path, content, expected_revision)?;
+        self.storage
+            .save_note_if_current(&path, content, expected_revision)?;
         self.index_note(&path, content);
         Ok(self.document(path, content.into()))
     }
@@ -196,6 +208,52 @@ impl VaultService {
         Ok(self.document(new_path, content))
     }
 
+    pub fn create_folder(&mut self, relative_path: &str) -> Result<VaultNode, VaultError> {
+        let path = self.storage.normalized_folder_path(relative_path)?;
+        self.storage.create_folder(&path)?;
+        self.storage.scan_tree()
+    }
+
+    /// Moves a folder and re-indexes every note inside it under its new path.
+    pub fn rename_folder(
+        &mut self,
+        old_path: &str,
+        new_path: &str,
+    ) -> Result<VaultNode, VaultError> {
+        let old = self.storage.normalized_folder_path(old_path)?;
+        let new = self.storage.normalized_folder_path(new_path)?;
+        let moved = self.notes_under(&old);
+        self.storage.rename_folder(&old, &new)?;
+        for old_note in moved {
+            let new_note = format!("{new}{}", &old_note[old.len()..]);
+            self.remove_from_indexes(&old_note);
+            if let Ok(content) = self.storage.read_note(&new_note) {
+                self.index_note(&new_note, &content);
+            }
+        }
+        self.storage.scan_tree()
+    }
+
+    pub fn delete_folder(&mut self, relative_path: &str) -> Result<VaultNode, VaultError> {
+        let path = self.storage.normalized_folder_path(relative_path)?;
+        let removed = self.notes_under(&path);
+        self.storage.delete_folder(&path)?;
+        for note in removed {
+            self.remove_from_indexes(&note);
+        }
+        self.storage.scan_tree()
+    }
+
+    fn notes_under(&self, folder: &str) -> Vec<String> {
+        let prefix = format!("{folder}/");
+        let known = self.paths.as_deref().unwrap_or_default();
+        known
+            .iter()
+            .filter(|path| path.starts_with(&prefix))
+            .cloned()
+            .collect()
+    }
+
     pub fn preview_markdown(&self, markdown: &str) -> String {
         if markdown.is_empty() {
             return String::new();
@@ -211,15 +269,48 @@ impl VaultService {
         Ok(self.search.search(query))
     }
 
+    pub fn read_config(&self) -> Result<VaultConfig, VaultError> {
+        self.paths
+            .as_ref()
+            .ok_or_else(|| VaultError::VaultNotOpen("No vault is currently open".into()))?;
+        self.storage.read_config()
+    }
+
+    pub fn save_config(&self, config: &VaultConfig) -> Result<VaultConfig, VaultError> {
+        self.paths
+            .as_ref()
+            .ok_or_else(|| VaultError::VaultNotOpen("No vault is currently open".into()))?;
+        self.storage.save_config(config)
+    }
+
+    pub fn list_themes(&self) -> Result<Vec<ThemeDefinition>, VaultError> {
+        self.paths
+            .as_ref()
+            .ok_or_else(|| VaultError::VaultNotOpen("No vault is currently open".into()))?;
+        self.storage.list_themes()
+    }
+
+    pub fn get_graph(&self, query: GraphQuery) -> Result<VaultGraphSnapshot, VaultError> {
+        self.paths
+            .as_ref()
+            .ok_or_else(|| VaultError::VaultNotOpen("No vault is currently open".into()))?;
+        Ok(self.graph.snapshot(&query))
+    }
+
     fn index_note(&mut self, path: &str, content: &str) {
         if let Some(paths) = &mut self.paths
             && let Err(index) = paths.binary_search_by(|known| known.as_str().cmp(path))
         {
             paths.insert(index, path.into());
         }
-        self.graph
-            .upsert_note(path, &self.parser.extract_wikilinks(content), &[]);
-        self.search.upsert_note(path, &note_title(path, content), content);
+        let links = self.parser.extract_wikilinks(content);
+        let properties = self.parser.extract_properties(content);
+        let tags = self.parser.extract_tags(content);
+        let title = note_title(path, content);
+        self.graph.upsert_note(path, &links, &[]);
+        self.graph.upsert_note_tags(path, &tags);
+        self.search.upsert_note(path, &title, content);
+        self.search.upsert_note_metadata(path, &tags, &properties);
     }
 
     fn remove_from_indexes(&mut self, path: &str) {
@@ -233,10 +324,14 @@ impl VaultService {
     }
 
     fn document(&self, path: String, content: String) -> NoteDocument {
+        let properties = self.parser.extract_properties(&content);
+        let tags = self.parser.extract_tags(&content);
         NoteDocument {
             title: note_title(&path, &content),
             html: self.preview_markdown(&content),
             revision: note_revision(&content),
+            properties,
+            tags,
             backlinks: self.graph.backlinks_for(&path),
             broken_links: self.graph.broken_links_for(&path),
             path,
@@ -255,8 +350,26 @@ fn collect_note_paths(node: &VaultNode, paths: &mut Vec<String>) {
     }
 }
 
-fn note_title(path: &str, content: &str) -> String {
+fn strip_leading_frontmatter(content: &str) -> &str {
+    let Some(rest) = content
+        .strip_prefix("---\r\n")
+        .or_else(|| content.strip_prefix("---\n"))
+    else {
+        return content;
+    };
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+        offset += line.len();
+        if trimmed == "---" || trimmed == "..." {
+            return &rest[offset..];
+        }
+    }
     content
+}
+
+fn note_title(path: &str, content: &str) -> String {
+    strip_leading_frontmatter(content)
         .lines()
         .filter_map(|line| line.strip_prefix('#'))
         .filter(|heading| heading.starts_with(char::is_whitespace))

@@ -7,28 +7,35 @@ const DEBOUNCE_MS = 200;
 
 export interface SearchPanelProps {
   ipc: VaultIpcClient;
-  tree: VaultNode;
+  tree?: VaultNode | null;
+  vaultKey?: string | number | null;
   onSelectNote: (path: string) => void;
 }
 
 interface SearchResult {
   ipc: VaultIpcClient;
   query: string;
-  tree: VaultNode;
+  tree?: VaultNode | null;
+  vaultKey?: string | number | null;
   hits?: SearchHit[];
   error?: string;
 }
 
-export function SearchPanel({ ipc, tree, onSelectNote }: SearchPanelProps) {
+export function SearchPanel({ ipc, tree, vaultKey, onSelectNote }: SearchPanelProps) {
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<SearchResult | null>(null);
   const [active, setActive] = useState(0);
   const nextTicket = useRef(createLatest());
 
   useEffect(() => {
+    setQuery("");
+    setResult(null);
+  }, [vaultKey]);
+
+  useEffect(() => {
     if (query.trim().length === 0) return;
     const isLatest = nextTicket.current();
-    const scope = { ipc, query, tree };
+    const scope = { ipc, query, tree, vaultKey };
     const timer = setTimeout(() => {
       ipc.buscar_notas(query).then(
         (hits) => {
@@ -45,10 +52,10 @@ export function SearchPanel({ ipc, tree, onSelectNote }: SearchPanelProps) {
       clearTimeout(timer);
       nextTicket.current();
     };
-  }, [query, ipc, tree]);
+  }, [query, ipc, tree, vaultKey]);
 
   // An old result must stop being selectable as soon as the query or tree changes.
-  const current = result?.tree === tree && result.query === query && result.ipc === ipc
+  const current = result && result.tree === tree && result.vaultKey === vaultKey && result.query === query && result.ipc === ipc
     ? result
     : null;
   const hits = current?.hits;

@@ -8,6 +8,15 @@
 
 **Input**: User description: "Nombre de la feature: 002-vault-storage-watcher. Carpetas exclusivas: `crates/vault_core/src/storage/`. Objetivo: Implementar el gestor local de bóveda en disco y el observador de cambios externos del sistema de archivos, garantizando integridad de datos y compatibilidad con ediciones hechas fuera de la app (como agentes de IA o comandos de terminal)."
 
+## Clarifications
+
+### Session 2026-12-15
+
+- Q: ¿Cómo debe responder `read_config` si `.markman/config.json` existe pero contiene JSON inválido o corrupto? → A: Devolver `VaultConfig::default()` sin modificar ni borrar el archivo corrupto en disco (recuperación limpia).
+- Q: ¿Cómo debe actuar el almacenamiento cuando detecta un enlace simbólico dentro de `.markman/` que apunta fuera de la bóveda? → A: Devolver `VaultError::PathTraversal` si `.markman/`, `.markman/config.json` o `.markman/themes/` escapa de la bóveda; si es un archivo individual en `.markman/themes/*.json`, excluirlo del escaneo y devolver los temas válidos restantes.
+- Q: ¿Qué validaciones debe aplicar el almacenamiento en `read_config`, `save_config` y `list_themes` respecto a bóveda cerrada y campos de `VaultConfig`? → A: Requerir bóveda abierta (`VaultNotOpen`) en las tres operaciones; en `save_config`, rechazar escapes de ruta (`..`, `/`, prefijo de unidad Windows) en `daily_notes_folder`/`templates_folder` con `PathTraversal` y rechazar nombres vacíos/inválidos, `font_size` fuera de `10..=36` o `font_family`/`theme_id` vacíos con `InvalidName`.
+- Q: ¿Cómo debe combinar `list_themes` los temas prediseñados integrados con los archivos locales de `.markman/themes/*.json` cuando coinciden sus `id`? → A: Incluir al menos dos presets neutros inspirados en Gemini/Obsidian (`one-dark-pro` oscuro por defecto y `paper-light` claro) con mapa `tokens` que soporte tokens de variantes Markdown (`**negrita**`, `*cursiva*`, títulos, etc., heredando el color de texto en los presets neutros y personalizables en otros temas); un tema local válido en `.markman/themes/*.json` sobrescribe un preset con el mismo `id`, se ignoran temas con `id` vacío y la lista se ordena de forma determinista por `id`.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Apertura, Exploración Jerárquica y Lectura Segura de Bóveda (Priority: P1)
@@ -54,16 +63,33 @@ Como **usuario que combina la app con agentes de IA, scripts o git**, quiero que
 
 1. **Given** una bóveda abierta con observación activa, **When** un proceso externo crea, modifica, renombra o elimina un archivo `.md` dentro de cualquier subcarpeta visible de la bóveda, **Then** el observador emite el correspondiente `ExternalChangeEvent` con el tipo de cambio y la ruta relativa normalizada lista para consumo del coordinador del dominio.
 2. **Given** una bóveda abierta con observación activa, **When** la propia aplicación crea, guarda atómicamente, renombra o elimina una nota mediante el gestor de almacenamiento, **Then** el filtro anti-bucle suprime los eventos internos asociados (incluidos los del archivo temporal intermedio) sin emitir falsos `ExternalChangeEvent`.
-3. **Given** una bóveda abierta con observación activa, **When** un proceso externo modifica archivos dentro de `.git` u otros archivos ocultos o no `.md`, **Then** dichos eventos son descartados y no generan notificaciones `ExternalChangeEvent`.
+3. **Given** una bóveda abierta con observación activa, **When** un proceso externo modifica archivos dentro de `.git`, `.markman/` u otros archivos ocultos o no `.md`, **Then** dichos eventos son descartados y no generan notificaciones `ExternalChangeEvent`.
+
+---
+
+### User Story 4 - Persistencia Local Segura de Configuración y Temas en `.markman/` (Priority: P2)
+
+Como **usuario que personaliza su bóveda**, quiero que la configuración visual y los temas JSON se guarden localmente dentro de `.markman/` de forma atómica y aislada, sin contaminar mi árbol de notas ni disparar falsos eventos del observador.
+
+**Why this priority**: Habilita la pestaña de configuraciones, la persistencia de anchos de paneles y los temas JSON prediseñados/locales respetando la soberanía local de la bóveda.
+
+**Independent Test**: Puede verificarse con `tempfile` abriendo una bóveda vacía, leyendo configuración por defecto sin que exista `.markman/`, guardando un `VaultConfig` de forma atómica (creación perezosa de `.markman/config.json`), leyendo temas desde `.markman/themes/*.json`, validando rechazo de `PathTraversal` y verificando que `.markman/` nunca aparece en `VaultNode` ni emite `ExternalChangeEvent`.
+
+**Acceptance Scenarios**:
+
+1. **Given** una bóveda abierta sin carpeta `.markman/`, **When** se invoca `read_config`, **Then** el almacenamiento devuelve un `VaultConfig` con valores predeterminados válidos sin error ni creación innecesaria de archivos.
+2. **Given** una bóveda abierta, **When** se invoca `save_config`, **Then** el almacenamiento crea perezosamente `.markman/` si no existe y persiste `.markman/config.json` mediante escritura atómica (`temp -> sync -> rename`), manteniendo `.markman/` fuera de `VaultNode` y sin emitir `ExternalChangeEvent`.
+3. **Given** una bóveda con archivos `.markman/themes/*.json` (incluyendo algún JSON corrupto o un enlace simbólico individual que apunte fuera de `.markman/`), **When** se invoca `list_themes`, **Then** el sistema carga los temas válidos fusionados con los prediseñados, excluye archivos corruptos o symlinks individuales que escapen de `.markman/`, devuelve `PathTraversal` si `.markman/`, `.markman/config.json` o `.markman/themes/` apunta fuera de la bóveda y nunca provoca `panic`.
 
 ### Edge Cases
 
-- **Operaciones sin bóveda abierta**: Toda solicitud de lectura, creación, guardado, renombrado o eliminación invocada cuando aún no se ha abierto ninguna carpeta raíz falla de manera controlada con `VaultNotOpen`.
+- **Operaciones sin bóveda abierta**: Toda solicitud de lectura, creación, guardado, renombrado, eliminación, configuración (`read_config`, `save_config`) o listado de temas (`list_themes`) invocada cuando aún no se ha abierto ninguna carpeta raíz falla de manera controlada con `VaultNotOpen`.
 - **Enlaces simbólicos que escapan de la bóveda**: Si dentro de la carpeta de la bóveda existe un enlace simbólico cuyo destino real apunta fuera de la raíz autorizada, el sistema impide leer, escribir o recorrer dicho destino devolviendo `PathTraversal` en accesos directos y excluyéndolo del escaneo recursivo.
 - **Portabilidad de nombres entre Linux y Windows**: Nombres vacíos, rutas que no terminen en `.md`, nombres con caracteres prohibidos en sistemas de archivos de escritorio (`<`, `>`, `:`, `"`, `|`, `?`, `*`, carácter nulo) o nombres de dispositivo reservados en Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) son rechazados con `InvalidName`.
 - **Subcarpetas intermedias al crear o mover notas**: Cuando el usuario crea o mueve una nota hacia una subcarpeta válida dentro de la bóveda que aún no existe en disco, el gestor crea automáticamente las subcarpetas intermedias permitidas dentro de la raíz; al eliminar la última nota de una subcarpeta, la nota se elimina sin borrar arbitrariamente carpetas del usuario salvo que una operación específica así lo defina.
 - **Ráfagas de escrituras externas rápidas**: Cuando una herramienta externa (como un cambio de rama o un agente automatizado) modifica varias veces el mismo archivo `.md` en milisegundos o utiliza sus propios archivos temporales ocultos, el observador ignora los archivos temporales ocultos y entrega eventos `ExternalChangeEvent` limpios con rutas relativas válidas.
 - **Reapertura o cambio de bóveda**: Al abrir una bóveda distinta sobre una instancia que ya vigilaba otra carpeta, el observador anterior se detiene y libera sus recursos antes de iniciar la vigilancia sobre la nueva raíz, evitando eventos cruzados de la bóveda previa.
+- **Configuración corrupta en `.markman/config.json` o temas malformados**: Si `.markman/config.json` contiene JSON inválido, `read_config` retorna `VaultConfig::default()` sin modificar ni borrar el archivo corrupto en disco ni provocar `panic`; si un archivo en `.markman/themes/*.json` está corrupto, se omite de forma controlada sin impedir cargar los demás temas válidos.
 - **Errores de permisos o codificación inválida**: Si un archivo en disco no contiene texto UTF-8 válido, la carpeta raíz deja de existir o el sistema operativo deniega permisos de acceso, el módulo retorna un error controlado `IoError` (o `NotFound` cuando el archivo objetivo desapareció) sin provocar cierres abruptos (`panic`).
 
 ## Requirements *(mandatory)*
@@ -84,7 +110,9 @@ Como **usuario que combina la app con agentes de IA, scripts o git**, quiero que
 - **FR-012**: El módulo DEBE incorporar un observador recursivo en segundo plano sobre la bóveda abierta que detecte creaciones, modificaciones, renombrados y eliminaciones externas de archivos `.md` visibles y los transforme en eventos tipados `ExternalChangeEvent` consumibles por `VaultService` sin acoplarse al marco de escritorio.
 - **FR-013**: El observador DEBE implementar un mecanismo anti-bucle que identifique e ignore los eventos del sistema de archivos originados por las propias operaciones internas de creación, escritura atómica (incluidos sus archivos temporales), renombrado y eliminación realizadas por el gestor de almacenamiento.
 - **FR-014**: Ninguna operación de almacenamiento ni hilo/tarea del observador en segundo plano PUEDE provocar un cierre abrupto (`panic`); toda condición de fallo DEBE traducirse a variantes de `VaultError` o manejarse de forma segura.
-- **FR-015**: El módulo DEBE contar con una suite de pruebas automatizadas aisladas basadas en directorios temporales reales en disco que verifiquen explícitamente: exploración de árbol con exclusión de ocultos, ciclo CRUD completo, integridad de escritura atómica, rechazo de *path-traversal* (incluidos segmentos `..` y enlaces simbólicos externos), detección de cambios externos y supresión anti-bucle en escrituras propias.
+- **FR-015**: El módulo DEBE implementar lectura y escritura atómica (`temp -> sync -> rename`) de `.markman/config.json` (`read_config` / `save_config`) requiriendo bóveda abierta (`VaultNotOpen`), con creación perezosa del directorio `.markman/` al guardar y recuperación limpia a `VaultConfig::default()` cuando el archivo aún no existe o contiene JSON corrupto (sin modificar ni borrar el archivo corrupto en disco). Antes de persistir en `save_config`, DEBE rechazar con `PathTraversal` escapes de ruta (`..`, `/` inicial o prefijo de unidad Windows) en `daily_notes_folder` o `templates_folder`, y con `InvalidName` nombres vacíos/inválidos, `font_size` fuera de `10..=36` o `font_family`/`theme_id` vacíos.
+- **FR-016**: El módulo DEBE cargar definiciones de temas JSON desde `.markman/themes/*.json` (`list_themes`) requiriendo bóveda abierta (`VaultNotOpen`) y fusionándolos con al menos dos presets integrados neutros inspirados en Gemini/Obsidian (`one-dark-pro` oscuro por defecto y `paper-light` claro) cuyo mapa `tokens` incluya tokens base y tokens de variantes Markdown (`--md-strong-color`, `--md-em-color`, `--md-heading-color`, etc., heredando el color del texto en los presets neutros y personalizables en temas externos). Un tema local válido con el mismo `id` sobrescribe al preset integrado, los temas con `id` vacío se ignoran y la lista final DEBE ordenarse de forma determinista por `id`. Además, DEBE confinar estrictamente toda resolución de rutas (incluidos enlaces simbólicos) dentro de `<vault>/.markman/`: rechazar con `VaultError::PathTraversal` si `.markman/`, `.markman/config.json` o `.markman/themes/` escapa de la raíz de la bóveda, excluir durante el escaneo cualquier archivo individual `.markman/themes/*.json` cuyo symlink apunte fuera de `.markman/` o cuyo JSON sea inválido, y garantizar que `.markman/` permanezca excluida de `VaultNode` y del flujo de eventos `ExternalChangeEvent`.
+- **FR-017**: El módulo DEBE contar con una suite de pruebas automatizadas aisladas basadas en directorios temporales reales en disco que verifiquen explícitamente: exploración de árbol con exclusión de ocultos (incluyendo `.markman/`), ciclo CRUD completo, persistencia atómica de `.markman/config.json`, carga de `.markman/themes/*.json`, manejo de JSON corrupto, rechazo de *path-traversal* (notas y `.markman/`, incluidos segmentos `..` y enlaces simbólicos externos), detección de cambios externos y supresión anti-bucle en escrituras propias.
 
 ### Key Entities *(include if feature involves data)*
 
@@ -93,6 +121,8 @@ Como **usuario que combina la app con agentes de IA, scripts o git**, quiero que
 - **Operación de Escritura Atómica (Archivo Temporal Transaccional)**: Unidad efímera de escritura creada en el mismo directorio que la nota destino para absorber los bytes escritos y la sincronización a disco antes de sustituir atómicamente a la nota definitiva, invisible para el árbol de notas y para los eventos externos.
 - **Registro Anti-Bucle de Operaciones Internas**: Ventana o registro interno de mutaciones recientes originadas por la propia aplicación que permite discriminar entre efectos de guardado propio y modificaciones genuinamente externas sobre el sistema de archivos.
 - **`ExternalChangeEvent`**: Notificación limpia y normalizada emitida cuando el observador confirma un cambio externo real (creación, modificación, eliminación o renombrado) sobre una nota `.md` válida dentro de la bóveda abierta.
+- **`VaultConfig`**: Preferencias locales de interfaz y rutas relativas de la bóveda (`font_family`, `font_size`, `theme_id`, `layout_widths`, `collapsed_panels`, `daily_notes_folder`, `templates_folder`) persistidas de forma atómica en `<vault>/.markman/config.json`.
+- **`ThemeDefinition`**: Descriptor de tema visual (`id`, `name`, `mode`, `tokens`) integrado como preset neutro o cargado desde `<vault>/.markman/themes/*.json`, con tokens base de interfaz y variantes tipográficas de Markdown.
 
 ## Success Criteria *(mandatory)*
 

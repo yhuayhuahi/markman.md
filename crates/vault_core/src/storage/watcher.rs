@@ -23,11 +23,17 @@ pub(super) fn start(
     root: PathBuf,
     known: Arc<Mutex<Snapshot>>,
 ) -> Result<(RecommendedWatcher, Receiver<ExternalChangeEvent>), VaultError> {
+    let markman_dir = root.join(".markman");
     let (signal, signals) = channel::<()>();
     let first = signal.clone();
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-        // Reading folders raises access events; reacting to them would loop.
-        if !matches!(&result, Ok(event) if matches!(event.kind, EventKind::Access(_))) {
+        // Reading folders raises access events, and `.markman/` is internal config/themes.
+        let is_access = matches!(&result, Ok(event) if matches!(event.kind, EventKind::Access(_)));
+        let only_markman = matches!(
+            &result,
+            Ok(event) if !event.paths.is_empty() && event.paths.iter().all(|p| p.starts_with(&markman_dir))
+        );
+        if !is_access && !only_markman {
             let _ = signal.send(());
         }
     })

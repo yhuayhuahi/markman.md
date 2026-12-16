@@ -3,18 +3,26 @@
 //! Zero-Collision rule: imports ONLY `crate::domain`.
 //! HTML contract: `specs/003-markdown-and-links/contracts/html-output.md`.
 
+mod extensions;
+mod highlight;
 mod syntax;
 
 use crate::domain::MarkdownRenderer;
+use extensions::{MathSpan, find_math_spans, render_math_html, transform_callouts};
+use highlight::render_code_block;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Parser, Tag, TagEnd, html};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
-use syntax::{Catalog, WikiLinkRef, find_wikilinks, markdown_options};
+use syntax::{
+    Catalog, WikiLinkRef, excluded_ranges, find_wikilinks, markdown_options, strip_frontmatter,
+};
 
-/// Delimiters of the placeholder that stands for a wikilink while Markdown is parsed.
+/// Delimiters of placeholders that stand for wikilinks and math spans while Markdown is parsed.
 const OPEN: char = '\u{E000}';
 const CLOSE: char = '\u{E001}';
+const MATH_OPEN: char = '\u{E002}';
+const MATH_CLOSE: char = '\u{E003}';
 
 type Links = [(Range<usize>, WikiLinkRef)];
 
@@ -26,26 +34,63 @@ impl MarkdownRenderer for PureMarkdownRenderer {
         if markdown.is_empty() {
             return String::new();
         }
-        let source = markdown.replace([OPEN, CLOSE], "\u{FFFD}");
-        let links = find_wikilinks(&source);
-        let prepared = insert_placeholders(&source, &links);
+        let source_full = markdown.replace([OPEN, CLOSE, MATH_OPEN, MATH_CLOSE], "\u{FFFD}");
+        let split = strip_frontmatter(&source_full);
+        let body = split.body;
+        let links: Vec<(Range<usize>, WikiLinkRef)> = find_wikilinks(&source_full)
+            .into_iter()
+            .filter_map(|(r, link)| {
+                (r.start >= split.body_offset)
+                    .then(|| (r.start - split.body_offset..r.end - split.body_offset, link))
+            })
+            .collect();
+        let excluded = excluded_ranges(body);
+        let math_spans = find_math_spans(body, &excluded);
+        let prepared = insert_placeholders(body, &links, &math_spans);
         let catalog = Catalog::new(existing_paths);
-        let events = expand_events(&prepared, &source, &links, &catalog);
+        let events = expand_events(&prepared, body, &links, &math_spans, &catalog);
+        let events = transform_callouts(events);
         let mut unsafe_html = String::new();
         html::push_html(&mut unsafe_html, events.into_iter());
         sanitize(&unsafe_html)
     }
 }
 
-fn insert_placeholders(source: &str, links: &Links) -> String {
-    let mut prepared = String::with_capacity(source.len());
+fn insert_placeholders(body: &str, links: &Links, math_spans: &[MathSpan]) -> String {
+    #[derive(Clone, Copy)]
+    enum Replacement {
+        Link(usize),
+        Math(usize),
+    }
+
+    let mut replacements: Vec<(Range<usize>, Replacement)> = Vec::with_capacity(links.len() + math_spans.len());
+    for (i, span) in math_spans.iter().enumerate() {
+        replacements.push((span.range.clone(), Replacement::Math(i)));
+    }
+    for (i, (range, _)) in links.iter().enumerate() {
+        let inside_math = math_spans
+            .iter()
+            .any(|m| range.start >= m.range.start && range.end <= m.range.end);
+        if !inside_math {
+            replacements.push((range.clone(), Replacement::Link(i)));
+        }
+    }
+    replacements.sort_by_key(|(r, _)| r.start);
+
+    let mut prepared = String::with_capacity(body.len());
     let mut last = 0;
-    for (index, (range, _)) in links.iter().enumerate() {
-        prepared.push_str(&source[last..range.start]);
-        prepared.push_str(&format!("{OPEN}{index}{CLOSE}"));
+    for (range, kind) in replacements {
+        if range.start < last {
+            continue;
+        }
+        prepared.push_str(&body[last..range.start]);
+        match kind {
+            Replacement::Link(index) => prepared.push_str(&format!("{OPEN}{index}{CLOSE}")),
+            Replacement::Math(index) => prepared.push_str(&format!("{MATH_OPEN}{index}{MATH_CLOSE}")),
+        }
         last = range.end;
     }
-    prepared.push_str(&source[last..]);
+    prepared.push_str(&body[last..]);
     prepared
 }
 
@@ -95,30 +140,116 @@ fn restore<'a>(text: CowStr<'a>, source: &str, links: &Links) -> CowStr<'a> {
     restored.into()
 }
 
+fn expand_inline_text<'a>(
+    text: &str,
+    links: &Links,
+    math_spans: &[MathSpan],
+    link_depth: usize,
+    catalog: &Catalog,
+    out: &mut Vec<Event<'a>>,
+) {
+    let mut rest = text;
+    while !rest.is_empty() {
+        let next_link = rest.find(OPEN);
+        let next_math = rest.find(MATH_OPEN);
+        match (next_link, next_math) {
+            (Some(l), Some(m)) if l <= m => {
+                if l > 0 {
+                    out.push(Event::Text(rest[..l].to_string().into()));
+                }
+                let after = &rest[l + OPEN.len_utf8()..];
+                if let Some((num, tail)) = after.split_once(CLOSE)
+                    && let Ok(index) = num.parse::<usize>()
+                    && index < links.len()
+                {
+                    if link_depth > 0 {
+                        out.push(Event::Text(label(&links[index].1).into()));
+                    } else {
+                        out.push(Event::InlineHtml(anchor(&links[index].1, catalog).into()));
+                    }
+                    rest = tail;
+                } else {
+                    out.push(Event::Text(rest[l..l + OPEN.len_utf8()].to_string().into()));
+                    rest = after;
+                }
+            }
+            (_, Some(m)) => {
+                if m > 0 {
+                    out.push(Event::Text(rest[..m].to_string().into()));
+                }
+                let after = &rest[m + MATH_OPEN.len_utf8()..];
+                if let Some((num, tail)) = after.split_once(MATH_CLOSE)
+                    && let Ok(index) = num.parse::<usize>()
+                    && index < math_spans.len()
+                {
+                    let html = render_math_html(&math_spans[index]);
+                    out.push(Event::InlineHtml(html.into()));
+                    rest = tail;
+                } else {
+                    out.push(Event::Text(rest[m..m + MATH_OPEN.len_utf8()].to_string().into()));
+                    rest = after;
+                }
+            }
+            (Some(l), None) => {
+                if l > 0 {
+                    out.push(Event::Text(rest[..l].to_string().into()));
+                }
+                let after = &rest[l + OPEN.len_utf8()..];
+                if let Some((num, tail)) = after.split_once(CLOSE)
+                    && let Ok(index) = num.parse::<usize>()
+                    && index < links.len()
+                {
+                    if link_depth > 0 {
+                        out.push(Event::Text(label(&links[index].1).into()));
+                    } else {
+                        out.push(Event::InlineHtml(anchor(&links[index].1, catalog).into()));
+                    }
+                    rest = tail;
+                } else {
+                    out.push(Event::Text(rest[l..l + OPEN.len_utf8()].to_string().into()));
+                    rest = after;
+                }
+            }
+            (None, None) => {
+                out.push(Event::Text(rest.to_string().into()));
+                break;
+            }
+        }
+    }
+}
+
 fn expand_events<'a>(
     prepared: &'a str,
     source: &str,
     links: &Links,
+    math_spans: &[MathSpan],
     catalog: &Catalog,
 ) -> Vec<Event<'a>> {
     let mut events = Vec::new();
     let mut link_depth = 0usize;
-    let mut in_code_block = false;
+    let mut code_block_info: Option<String> = None;
+    let mut code_block_buf = String::new();
+
     for event in Parser::new_ext(prepared, markdown_options()) {
-        let event = match event {
-            Event::Text(text) if !in_code_block && text.contains(OPEN) => {
-                for piece in pieces(&text, links) {
-                    events.push(match piece {
-                        Piece::Literal(literal) => Event::Text(literal.to_string().into()),
-                        // An anchor cannot nest inside another link or an image.
-                        Piece::Link(index) if link_depth > 0 => {
-                            Event::Text(label(&links[index].1).into())
-                        }
-                        Piece::Link(index) => {
-                            Event::InlineHtml(anchor(&links[index].1, catalog).into())
-                        }
-                    });
+        if let Some(info) = code_block_info.as_ref() {
+            match event {
+                Event::Text(text) => {
+                    code_block_buf.push_str(&restore(text, source, links));
                 }
+                Event::End(TagEnd::CodeBlock) => {
+                    let rendered = render_code_block(info, &code_block_buf);
+                    events.push(Event::Html(rendered.into()));
+                    code_block_info = None;
+                    code_block_buf.clear();
+                }
+                _ => {}
+            }
+            continue;
+        }
+
+        let event = match event {
+            Event::Text(text) if text.contains(OPEN) || text.contains(MATH_OPEN) => {
+                expand_inline_text(&text, links, math_spans, link_depth, catalog, &mut events);
                 continue;
             }
             Event::Text(text) => Event::Text(restore(text, source, links)),
@@ -158,22 +289,21 @@ fn expand_events<'a>(
                 Event::End(end)
             }
             Event::Start(Tag::CodeBlock(kind)) => {
-                in_code_block = true;
-                let kind = match kind {
-                    CodeBlockKind::Fenced(info) => {
-                        CodeBlockKind::Fenced(restore(info, source, links))
-                    }
-                    indented => indented,
+                let info = match kind {
+                    CodeBlockKind::Fenced(info) => restore(info, source, links).into_string(),
+                    CodeBlockKind::Indented => String::new(),
                 };
-                Event::Start(Tag::CodeBlock(kind))
-            }
-            Event::End(TagEnd::CodeBlock) => {
-                in_code_block = false;
-                Event::End(TagEnd::CodeBlock)
+                code_block_info = Some(info);
+                code_block_buf.clear();
+                continue;
             }
             other => other,
         };
         events.push(event);
+    }
+    if let Some(info) = code_block_info {
+        let rendered = render_code_block(&info, &code_block_buf);
+        events.push(Event::Html(rendered.into()));
     }
     events
 }
@@ -226,11 +356,45 @@ fn anchor(link: &WikiLinkRef, catalog: &Catalog) -> String {
     )
 }
 
+fn is_allowed_span_class(value: &str) -> bool {
+    !value.is_empty()
+        && value.split_whitespace().all(|token| {
+            token.starts_with("tok-") || matches!(token, "mm-math" | "mm-math-inline")
+        })
+}
+
+fn is_allowed_div_class(value: &str) -> bool {
+    !value.is_empty()
+        && value.split_whitespace().all(|token| {
+            matches!(
+                token,
+                "mm-math"
+                    | "mm-math-block"
+                    | "mm-callout"
+                    | "mm-callout-title"
+                    | "mm-callout-body"
+                    | "mm-callout-note"
+                    | "mm-callout-tip"
+                    | "mm-callout-important"
+                    | "mm-callout-warning"
+                    | "mm-callout-caution"
+            )
+        })
+}
+
 /// Restricts the few attribute values that are allowed beyond the defaults.
 fn filter_attribute<'v>(element: &str, attribute: &str, value: &'v str) -> Option<Cow<'v, str>> {
     let allowed = match (element, attribute) {
         ("a", "class") => matches!(value, "wikilink" | "wikilink wikilink-broken"),
         ("code", "class") => value.starts_with("language-"),
+        ("span", "class") => is_allowed_span_class(value),
+        ("div", "class") => is_allowed_div_class(value),
+        ("span", "data-math") => value == "inline",
+        ("div", "data-math") => value == "block",
+        ("div", "data-callout") => {
+            matches!(value, "note" | "tip" | "important" | "warning" | "caution")
+        }
+        ("pre" | "code", "data-diagram") => value == "mermaid",
         ("input", "type") => value == "checkbox",
         ("th" | "td", "style") => matches!(
             value,
@@ -244,9 +408,14 @@ fn filter_attribute<'v>(element: &str, attribute: &str, value: &'v str) -> Optio
 /// Final allow-list pass over everything, including raw HTML written in the note.
 fn sanitize(unsafe_html: &str) -> String {
     ammonia::Builder::default()
-        .add_tags(["input"])
+        .add_tags([
+            "input", "details", "summary", "kbd", "mark", "sub", "sup", "br", "div", "span",
+        ])
         .add_tag_attributes("a", ["class", "data-target", "data-section", "data-broken"])
-        .add_tag_attributes("code", ["class"])
+        .add_tag_attributes("pre", ["data-lang", "data-diagram"])
+        .add_tag_attributes("code", ["class", "data-lang", "data-diagram"])
+        .add_tag_attributes("span", ["class", "data-math"])
+        .add_tag_attributes("div", ["class", "data-math", "data-callout"])
         .add_tag_attributes("input", ["type", "checked", "disabled"])
         .add_tag_attributes("th", ["style"])
         .add_tag_attributes("td", ["style"])
@@ -403,13 +572,121 @@ mod tests {
     }
 
     #[test]
+    fn omits_closed_frontmatter_and_preserves_unclosed() {
+        let closed = "---\ntitle: Nota\ntags: [rust]\n---\n\n# Título\n";
+        let html_closed = render(closed);
+        assert!(!html_closed.contains("title: Nota"), "{html_closed}");
+        assert_contains(&html_closed, &["<h1>Título</h1>"]);
+
+        let unclosed = "---\ntitle: Sin cierre\n# Título\n";
+        let html_unclosed = render(unclosed);
+        assert_contains(&html_unclosed, &["<hr>", "title: Sin cierre"]);
+    }
+
+    #[test]
+    fn highlights_fenced_code_blocks_and_preserves_mermaid() {
+        let md = "```rust\nfn main() {\n    let x = 42;\n}\n```\n\n~~~python\n# c\ndef hi():\n    return \"ok\"\n~~~\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n```desconocido\n<script>raw</script>\n```\n";
+        let html = render(md);
+        assert_contains(
+            &html,
+            &[
+                "data-lang=\"rust\"",
+                "class=\"language-rust\"",
+                "<span class=\"tok-keyword\">fn</span>",
+                "<span class=\"tok-fn\">main</span>",
+                "<span class=\"tok-number\">42</span>",
+                "data-lang=\"python\"",
+                "<span class=\"tok-comment\"># c</span>",
+                "<span class=\"tok-string\">\"ok\"</span>",
+                "data-lang=\"mermaid\" data-diagram=\"mermaid\"",
+                "A --&gt; B",
+                "data-lang=\"desconocido\"",
+                "&lt;script&gt;raw&lt;/script&gt;",
+            ],
+        );
+        assert!(!html.contains("<script>"), "{html}");
+    }
+
+    #[test]
+    fn renders_math_spans_and_avoids_currency_false_positives() {
+        let md = "Precio $10 y $20.\n\nFórmula $E = mc^2$ y con guiones $a_b * c$.\n\n$$\n\\sum_{i=1}^n i\n$$\n\n`$no_math$`";
+        let html = render(md);
+        assert_contains(
+            &html,
+            &[
+                "Precio $10 y $20.",
+                "<span class=\"mm-math mm-math-inline\" data-math=\"inline\">E = mc^2</span>",
+                "<span class=\"mm-math mm-math-inline\" data-math=\"inline\">a_b * c</span>",
+                "<div class=\"mm-math mm-math-block\" data-math=\"block\">\\sum_{i=1}^n i</div>",
+                "<code>$no_math$</code>",
+            ],
+        );
+        assert!(!html.contains("<em>"), "{html}");
+    }
+
+    #[test]
+    fn renders_all_callouts_and_degrades_unknown_markers() {
+        let md = "\
+> [!note]
+> Nota por defecto.
+
+> [!WARNING] Cuidado
+> Cuerpo con **negrita** y [[guia]].
+
+> [!TiP] Consejo
+> Hazlo simple.
+
+> [!IMPORTANT] Clave
+> Detalle.
+
+> [!caution] Peligro
+> Revisa antes.
+
+> [!CUSTOM] Desconocido
+> Debe ser blockquote normal.";
+        let html = render(md);
+        assert_contains(
+            &html,
+            &[
+                "class=\"mm-callout mm-callout-note\" data-callout=\"note\"",
+                "<div class=\"mm-callout-title\">Note</div>",
+                "class=\"mm-callout mm-callout-warning\" data-callout=\"warning\"",
+                "<div class=\"mm-callout-title\">Cuidado</div>",
+                "<strong>negrita</strong>",
+                "data-target=\"guia.md\"",
+                "class=\"mm-callout mm-callout-tip\" data-callout=\"tip\"",
+                "class=\"mm-callout mm-callout-important\" data-callout=\"important\"",
+                "class=\"mm-callout mm-callout-caution\" data-callout=\"caution\"",
+                "<blockquote>\n<p>[!CUSTOM] Desconocido",
+            ],
+        );
+    }
+
+    #[test]
+    fn allows_safe_html_tags_and_blocks_v2_xss_vectors() {
+        let md = "<details><summary>Ver</summary><kbd>Ctrl</kbd> <mark>resaltado</mark> H<sub>2</sub>O x<sup>2</sup><br></details>\n\n<span class=\"tok-keyword\" onclick=\"alert(1)\">x</span>\n\n<div class=\"mm-callout mm-callout-note\" data-callout=\"note\" onmouseover=\"evil()\"><script>alert(1)</script>ok</div>";
+        let html = render(md);
+        assert_contains(
+            &html,
+            &[
+                "<details><summary>Ver</summary><kbd>Ctrl</kbd> <mark>resaltado</mark> H<sub>2</sub>O x<sup>2</sup><br></details>",
+                "<span class=\"tok-keyword\">x</span>",
+                "<div class=\"mm-callout mm-callout-note\" data-callout=\"note\">ok</div>",
+            ],
+        );
+        assert!(!html.contains("onclick"), "{html}");
+        assert!(!html.contains("onmouseover"), "{html}");
+        assert!(!html.contains("<script"), "{html}");
+    }
+
+    #[test]
     #[cfg_attr(debug_assertions, ignore = "timing is only meaningful with --release")]
     fn renders_a_large_note_under_50ms() {
-        let mut note = String::new();
+        let mut note = String::from("---\ntitle: Benchmark\ntags: [rust, perf]\n---\n\n");
         for i in 0..100 {
-            note.push_str(&format!("## S{i}\n\n[[guia|enlace {i}]] "));
-            note.push_str(&"palabra ".repeat(95));
-            note.push_str("\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```rust\nfn f() {}\n```\n\n");
+            note.push_str(&format!("## S{i}\n\n[[guia|enlace {i}]] $E = mc^2$ "));
+            note.push_str(&"palabra ".repeat(93));
+            note.push_str("\n\n> [!NOTE] Nota\n> Detalle.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```rust\nfn f() { let x = 1; }\n```\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n");
         }
         let start = std::time::Instant::now();
         render(&note);

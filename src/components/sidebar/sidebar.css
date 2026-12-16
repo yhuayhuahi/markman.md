@@ -3,10 +3,10 @@
   flex-direction: column;
   gap: 8px;
   height: 100%;
-  min-width: 220px;
+  min-width: 0;
   padding: 8px;
   box-sizing: border-box;
-  overflow: auto;
+  overflow: hidden;
   background: var(--mm-bg-panel, #181a1f);
   border-right: 1px solid var(--mm-border, #2e3340);
   color: var(--mm-text-primary, #dce0e8);
@@ -41,8 +41,38 @@
   color: inherit;
   font: inherit;
 }
-.mm-tree,
+.mm-search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.mm-search input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  background: var(--mm-bg-editor, #1e1f24);
+  border: 1px solid var(--mm-border, #2e3340);
+  border-radius: 5px;
+  color: var(--mm-text-primary, #dce0e8);
+  font: inherit;
+  font-size: 12px;
+  flex-shrink: 0;
+}
 .mm-search-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mm-tree {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -71,8 +101,20 @@
 .mm-search-results button {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--mm-text-primary, #dce0e8);
   text-align: left;
+  cursor: pointer;
+}
+.mm-search-results button:hover,
+.mm-search-results button.is-current {
+  background: var(--mm-bg-elevated, #262932);
+  border-color: var(--mm-border, #2e3340);
 }
 .mm-search-results small,
 .mm-search-results span,
@@ -80,11 +122,300 @@
   color: var(--mm-text-secondary, #8b93a6);
 }
 .mm-sidebar-dialog {
-  padding: 8px;
+  width: min(420px, 90vw);
+  padding: 18px 20px;
+  background: var(--mm-bg-panel, #181a1f);
+  color: var(--mm-text-primary, #dce0e8);
   border: 1px solid var(--mm-border, #2e3340);
-  border-radius: 4px;
+  border-radius: 10px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
 }
 .mm-sidebar-error {
   margin: 0;
   color: var(--mm-status-error, #e06c75);
+}
+
+.mm-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mm-vault-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-weight: 600;
+}
+.mm-sidebar-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.mm-sidebar select {
+  width: 100%;
+  margin-top: 4px;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  background: var(--mm-bg-editor, #1e1f24);
+  border: 1px solid var(--mm-border, #2e3340);
+  border-radius: 4px;
+  color: inherit;
+  font: inherit;
+}
+.mm-sidebar-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mm-sidebar-dialog-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.mm-split-explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+.mm-split-folders,
+.mm-split-files {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.mm-split-folders {
+  flex: 1;
+  border-bottom: 1px solid var(--mm-border, #2e3340);
+  padding-bottom: 6px;
+}
+.mm-split-files {
+  flex: 1.2;
+}
+.mm-split-pane-header {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--mm-text-secondary, #8b93a6);
+  padding: 2px 4px 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mm-tree-list,
+.mm-file-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mm-tree-row {
+  align-items: center;
+  gap: 2px;
+}
+.mm-tree-row.is-active {
+  background: var(--mm-bg-elevated, #262932);
+  color: var(--mm-accent, #61afef);
+}
+.mm-tree-caret {
+  width: 18px;
+  text-align: center;
+  flex-shrink: 0;
+  padding: 2px;
+  color: var(--mm-text-secondary, #8b93a6);
+}
+.mm-tree-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.mm-tree-icon {
+  color: var(--mm-text-muted, var(--mm-text-secondary, #8b93a6));
+  flex-shrink: 0;
+}
+
+/* Daily Calendar (right rail below BacklinksPanel) */
+.mm-daily-calendar {
+  container-type: inline-size;
+  padding: clamp(8px, 3cqi, 16px) clamp(10px, 5cqi, 24px);
+  border-top: 1px solid var(--mm-border, #2e3340);
+  background: var(--mm-bg-panel, #181a1f);
+  color: var(--mm-text-primary, #dce0e8);
+  font-size: clamp(11px, 3.8cqi, 14px);
+  flex-shrink: 0;
+}
+.mm-calendar-inner {
+  width: min(100%, 260px);
+  margin-inline: auto;
+}
+.mm-calendar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.mm-calendar-title {
+  font-weight: 600;
+}
+.mm-calendar-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.mm-calendar-nav:hover {
+  background: var(--mm-bg-elevated, #262932);
+}
+.mm-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  text-align: center;
+}
+.mm-calendar-weekdays {
+  color: var(--mm-text-secondary, #8b93a6);
+  font-size: clamp(10px, 3.2cqi, 12px);
+  margin-bottom: 4px;
+}
+.mm-calendar-day {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border: 1px solid transparent;
+  background: none;
+  color: inherit;
+  border-radius: 4px;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.mm-calendar-day:hover:not(:disabled) {
+  background: var(--mm-bg-elevated, #262932);
+}
+.mm-calendar-day.has-note::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--mm-accent, #61afef);
+}
+.mm-calendar-day.is-today {
+  border-color: var(--mm-accent, #61afef);
+}
+.mm-calendar-day.is-active {
+  background: var(--mm-accent, #61afef);
+  color: #ffffff;
+}
+
+/* Quick Switcher & Command Palette Modals */
+.mm-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  z-index: 1000;
+}
+.mm-modal-backdrop--center {
+  align-items: center;
+  padding-top: 0;
+}
+.mm-palette {
+  width: min(560px, 92vw);
+  max-height: 68vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--mm-bg-panel, #181a1f);
+  border: 1px solid var(--mm-border, #2e3340);
+  border-radius: 8px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.mm-palette-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--mm-border, #2e3340);
+  background: var(--mm-bg-editor, #1e1f24);
+  color: var(--mm-text-primary, #dce0e8);
+  font-size: 14px;
+  outline: none;
+}
+.mm-palette-list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow: auto;
+}
+.mm-palette-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--mm-text-primary, #dce0e8);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mm-palette-item:hover:not(:disabled),
+.mm-palette-item.is-selected {
+  background: var(--mm-bg-elevated, #262932);
+}
+.mm-palette-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.mm-palette-hint {
+  color: var(--mm-text-secondary, #8b93a6);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mm-palette-shortcut {
+  padding: 2px 6px;
+  border: 1px solid var(--mm-border, #2e3340);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--mm-text-secondary, #8b93a6);
+}
+.mm-palette-empty {
+  padding: 14px;
+  text-align: center;
+  color: var(--mm-text-secondary, #8b93a6);
 }
